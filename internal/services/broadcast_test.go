@@ -61,11 +61,13 @@ func TestBroadcastLifecycleUserStopAndBridgeClose(t *testing.T) {
 	bs, st := testBroadcastService(t)
 	ctx := context.Background()
 
+	logged := make(chan struct{})
 	bs.runPipe = func(runCtx context.Context, p restream.Params, onLine func(string)) restream.Result {
 		require.Equal(t, "https://www.twitch.tv/lofigirl", p.SourceURL)
 		require.Equal(t, "rtmp://ovsu.okcdn.ru/input/", p.RTMPServer)
 		require.Equal(t, "key123", p.RTMPKey)
 		onLine("ffmpeg: ok")
+		close(logged)
 		<-runCtx.Done()
 		return restream.Result{Reason: restream.ReasonStopped}
 	}
@@ -91,16 +93,25 @@ func TestBroadcastLifecycleUserStopAndBridgeClose(t *testing.T) {
 	// Duplicate StartPreparedStream does not spawn a second pipeline.
 	require.ErrorIs(t, bs.StartPreparedStream(ctx, b.ID, bridgeTestStream()), ErrBroadcastNotPending)
 
+	_, err = bs.Stop(ctx, b.ID+1)
+	require.ErrorIs(t, err, ErrBroadcastNotRunning)
+	select {
+	case <-logged:
+	case <-time.After(3 * time.Second):
+		t.Fatal("pipeline did not emit a log line")
+	}
 	view, err := bs.Active()
 	require.NoError(t, err)
 	require.NotNil(t, view)
+	require.Equal(t, models.BroadcastLive, view.Broadcast.Status)
 	require.Contains(t, view.Logs, "ffmpeg: ok")
 
 	// Stop cancels pipeline; VK live closure is confirmed separately via Bridge.
-	stopped, err := bs.Stop(ctx)
+	stopped, err := bs.Stop(ctx, b.ID)
 	require.NoError(t, err)
 	require.Equal(t, live.ID, stopped.ID)
 	bs.Shutdown()
+	require.Empty(t, bs.logs)
 
 	done, err := st.BroadcastGet(live.ID)
 	require.NoError(t, err)
@@ -161,7 +172,7 @@ func TestBroadcastPendingCancelAndExpiry(t *testing.T) {
 	require.NoError(t, err)
 
 	// Cancel pending before Bridge creates VK live.
-	stopped, err := bs.Stop(ctx)
+	stopped, err := bs.Stop(ctx, b.ID)
 	require.NoError(t, err)
 	require.True(t, stopped.VKClosed, "no VK live exists yet")
 	require.ErrorIs(t, bs.StartPreparedStream(ctx, b.ID, bridgeTestStream()), ErrBroadcastNotPending, "cancelled broadcast cannot start")
@@ -211,4 +222,46 @@ func TestNormalizeChannel(t *testing.T) {
 	require.Equal(t, "lofigirl", ch)
 	_, err = normalizeChannel("a b")
 	require.Error(t, err)
+}
+
+type failingFinishStore struct {
+	store.Store
+	fail bool
+}
+
+func (s *failingFinishStore) BroadcastFinish(id int64, status, message string, endedAt int64) error {
+	if s.fail {
+		return errors.New("temporary database failure")
+	}
+	return s.Store.BroadcastFinish(id, status, message, endedAt)
+}
+
+func TestRetryPipelineFinishPreservesVKClose(t *testing.T) {
+	bs, st := testBroadcastService(t)
+	db := &failingFinishStore{Store: st, fail: true}
+	bs.db = db
+	bs.runPipe = func(context.Context, restream.Params, func(string)) restream.Result {
+		return restream.Result{Reason: restream.ReasonFailed, Err: errors.New("source error")}
+	}
+	params := StartParams{Channel: "channel", Title: "Test", OwnerID: -70448593}
+	b, err := bs.Prepare(t.Context(), params)
+	require.NoError(t, err)
+	require.NoError(t, bs.StartPreparedStream(t.Context(), b.ID, bridgeTestStream()))
+	bs.wg.Wait()
+	require.NoError(t, bs.MarkVKClosed(b.ID))
+	_, err = bs.Prepare(t.Context(), params)
+	require.ErrorContains(t, err, "temporary database failure")
+
+	db.fail = false
+	active, err := bs.Active()
+	require.NoError(t, err)
+	require.Nil(t, active)
+	got, err := st.BroadcastGet(b.ID)
+	require.NoError(t, err)
+	require.True(t, got.VKClosed)
+	require.Equal(t, models.BroadcastFailed, got.Status)
+	require.Contains(t, got.Error, "source error")
+	require.NotNil(t, got.EndedAt)
+	_, err = bs.Prepare(t.Context(), params)
+	require.NoError(t, err)
 }

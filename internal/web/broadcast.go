@@ -191,7 +191,13 @@ func (s *Server) apiBroadcastStart(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) apiBroadcastStop(w http.ResponseWriter, r *http.Request) {
 	user, _ := userFrom(r.Context())
-	b, err := s.broadcasts.Stop(r.Context())
+	r.Body = http.MaxBytesReader(w, r.Body, 16<<10)
+	var req broadcastIDRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.BroadcastID <= 0 {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "некорректный запрос"})
+		return
+	}
+	b, err := s.broadcasts.Stop(r.Context(), req.BroadcastID)
 	if errors.Is(err, services.ErrBroadcastNotRunning) {
 		writeJSON(w, http.StatusOK, map[string]any{"done": true, "message": "Трансляция уже остановлена."})
 		return
@@ -207,14 +213,14 @@ func (s *Server) apiBroadcastStop(w http.ResponseWriter, r *http.Request) {
 	s.writeStopTicket(w, r, user.ID, *b)
 }
 
-type vkCloseRequest struct {
+type broadcastIDRequest struct {
 	BroadcastID int64 `json:"broadcast_id"`
 }
 
 func (s *Server) apiBroadcastVKClose(w http.ResponseWriter, r *http.Request) {
 	user, _ := userFrom(r.Context())
 	r.Body = http.MaxBytesReader(w, r.Body, 16<<10)
-	var req vkCloseRequest
+	var req broadcastIDRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.BroadcastID <= 0 {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "некорректный запрос"})
 		return

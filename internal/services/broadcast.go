@@ -54,11 +54,12 @@ type BroadcastService struct {
 	sup     *restream.Supervisor
 	runPipe func(ctx context.Context, p restream.Params, onLine func(string)) restream.Result
 
-	mu       sync.Mutex
-	cancel   context.CancelFunc // cancel of the running pipeline, nil if none
-	activeID int64              // broadcast ID owning cancel
-	logs     map[int64][]string // recent pipeline log lines per broadcast ID
-	wg       sync.WaitGroup     // running pipeline lifecycles
+	mu            sync.Mutex
+	cancel        context.CancelFunc // cancel of the running pipeline, nil if none
+	activeID      int64              // broadcast ID owning cancel
+	pendingFinish *pipelineFinish
+	logs          map[int64][]string // recent pipeline log lines per broadcast ID
+	wg            sync.WaitGroup     // running pipeline lifecycles
 }
 
 const (
@@ -129,12 +130,17 @@ func (s *BroadcastService) Prepare(_ context.Context, p StartParams) (*models.Br
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
+	if err := s.saveFinishLocked(); err != nil {
+		return nil, err
+	}
 	s.expireStalePendingLocked(time.Now())
 	if s.cancel != nil {
 		return nil, ErrBroadcastAlreadyRunning
 	}
 	if existing, err := s.db.BroadcastActive(); err == nil && existing.IsActive() {
 		return nil, ErrBroadcastAlreadyRunning
+	} else if err != nil && !errors.Is(err, store.ErrNotFound) {
+		return nil, err
 	}
 
 	wallPost := 0
@@ -205,16 +211,23 @@ func (s *BroadcastService) StartPreparedStream(_ context.Context, broadcastID in
 
 // Stop stops the running pipeline (or cancels a pending start) and returns the
 // affected broadcast so the caller can close its VK live via Bridge.
-func (s *BroadcastService) Stop(_ context.Context) (*models.Broadcast, error) {
+func (s *BroadcastService) Stop(_ context.Context, broadcastID int64) (*models.Broadcast, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
+	if err := s.saveFinishLocked(); err != nil {
+		return nil, err
+	}
 	b, err := s.db.BroadcastActive()
 	if errors.Is(err, store.ErrNotFound) {
 		return nil, ErrBroadcastNotRunning
 	}
 	if err != nil {
 		return nil, err
+	}
+
+	if b.ID != broadcastID || (s.cancel != nil && s.activeID != broadcastID) {
+		return nil, ErrBroadcastNotRunning
 	}
 
 	now := time.Now().Unix()
@@ -264,6 +277,8 @@ func (s *BroadcastService) CancelPending(broadcastID int64, reason string) {
 
 // MarkVKClosed records that video.stopStreaming succeeded via Bridge.
 func (s *BroadcastService) MarkVKClosed(broadcastID int64) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	if err := s.db.BroadcastMarkVKClosed(broadcastID); err != nil {
 		return err
 	}
@@ -291,6 +306,11 @@ func (s *BroadcastService) Shutdown() {
 	}()
 	select {
 	case <-done:
+		s.mu.Lock()
+		if err := s.saveFinishLocked(); err != nil {
+			s.log.Error("[broadcast] failed to persist final status on shutdown", "error", err)
+		}
+		s.mu.Unlock()
 	case <-time.After(20 * time.Second):
 		s.log.Warn("[broadcast] shutdown timed out waiting for pipeline")
 	}
@@ -299,8 +319,11 @@ func (s *BroadcastService) Shutdown() {
 // Active returns the currently active broadcast with its recent logs, or nil.
 func (s *BroadcastService) Active() (*BroadcastView, error) {
 	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.saveFinishLocked(); err != nil {
+		return nil, err
+	}
 	s.expireStalePendingLocked(time.Now())
-	s.mu.Unlock()
 
 	b, err := s.db.BroadcastActive()
 	if errors.Is(err, store.ErrNotFound) {
@@ -309,9 +332,7 @@ func (s *BroadcastService) Active() (*BroadcastView, error) {
 	if err != nil {
 		return nil, err
 	}
-	s.mu.Lock()
 	logs := append([]string(nil), s.logs[b.ID]...)
-	s.mu.Unlock()
 	return &BroadcastView{Broadcast: b, Logs: logs}, nil
 }
 
@@ -350,14 +371,6 @@ func (s *BroadcastService) expireStalePendingLocked(now time.Time) {
 // itself; closing the VK live is confirmed via Bridge (vk_closed).
 func (s *BroadcastService) runPipeline(ctx context.Context, b models.Broadcast, rtmpKey string) {
 	defer s.wg.Done()
-	defer func() {
-		s.mu.Lock()
-		if s.activeID == b.ID {
-			s.cancel = nil
-			s.activeID = 0
-		}
-		s.mu.Unlock()
-	}()
 
 	logger := s.log.With("broadcast_id", b.ID)
 	result := s.runPipe(ctx, restream.Params{
@@ -379,38 +392,50 @@ func (s *BroadcastService) runPipeline(ctx context.Context, b models.Broadcast, 
 	s.finishPipeline(b.ID, result)
 }
 
+type pipelineFinish struct {
+	id              int64
+	status, message string
+	endedAt         int64
+}
+
 func (s *BroadcastService) finishPipeline(broadcastID int64, result restream.Result) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	latest, err := s.db.BroadcastGet(broadcastID)
-	if err != nil {
-		s.log.Error("[broadcast] failed to reload broadcast after pipeline: " + err.Error())
+	delete(s.logs, broadcastID)
+	if s.activeID != broadcastID {
 		return
 	}
-	switch result.Reason {
-	case restream.ReasonSourceEnded, restream.ReasonStopped:
-		s.finish(&latest, models.BroadcastEnded, "")
-	default:
-		msg := "рестрим завершился с ошибкой"
+	s.cancel()
+	s.cancel = nil
+	s.activeID = 0
+
+	f := &pipelineFinish{id: broadcastID, status: models.BroadcastEnded, endedAt: time.Now().Unix()}
+	if result.Reason != restream.ReasonSourceEnded && result.Reason != restream.ReasonStopped {
+		f.status = models.BroadcastFailed
+		f.message = "рестрим завершился с ошибкой"
 		if result.Err != nil {
-			msg += ": " + result.Err.Error()
+			f.message += ": " + result.Err.Error()
 		}
-		s.finish(&latest, models.BroadcastFailed, msg)
 	}
-	if !latest.VKClosed && latest.VKVideoID != nil {
-		s.log.Info("[broadcast] vk live requires closing via bridge", "broadcast_id", latest.ID, "video_id", *latest.VKVideoID)
+	s.pendingFinish = f
+	if err := s.saveFinishLocked(); err != nil {
+		s.log.Error("[broadcast] failed to save final status", "id", broadcastID, "error", err)
 	}
 }
 
-func (s *BroadcastService) finish(b *models.Broadcast, status, errMsg string) {
-	now := time.Now().Unix()
-	b.Status = status
-	b.Error = errMsg
-	b.EndedAt = &now
-	if err := s.db.BroadcastUpdate(b); err != nil {
-		s.log.Error("[broadcast] failed to save final status: " + err.Error())
+// A failed write is retried on the next state poll, start, stop or shutdown.
+// There is only one pipeline slot and Prepare flushes it before reuse.
+func (s *BroadcastService) saveFinishLocked() error {
+	f := s.pendingFinish
+	if f == nil {
+		return nil
 	}
+	if err := s.db.BroadcastFinish(f.id, f.status, f.message, f.endedAt); err != nil {
+		return fmt.Errorf("failed to save final status: %w", err)
+	}
+	s.pendingFinish = nil
+	return nil
 }
 
 func (s *BroadcastService) appendLog(broadcastID int64, line string) {

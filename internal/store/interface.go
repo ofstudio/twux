@@ -25,6 +25,8 @@ type Store interface {
 	BroadcastCreate(b *models.Broadcast) error
 	// BroadcastUpdate updates the mutable fields of a broadcast by ID.
 	BroadcastUpdate(b *models.Broadcast) error
+	// BroadcastFinish saves the pipeline outcome without changing VK state.
+	BroadcastFinish(id int64, status, message string, endedAt int64) error
 	// BroadcastMarkVKClosed marks a broadcast's VK live as closed via Bridge.
 	BroadcastMarkVKClosed(id int64) error
 	// BroadcastGet returns a broadcast by ID.

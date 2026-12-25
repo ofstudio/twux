@@ -496,12 +496,12 @@
       activeContent.appendChild(el('p', 'muted', 'Создаётся эфир в VK. Можно отменить запуск.'));
       var cancelBtn = el('button', 'danger', 'Отменить запуск');
       cancelBtn.type = 'button';
-      cancelBtn.onclick = function () { stopBroadcast(cancelBtn); };
+      cancelBtn.onclick = function () { stopBroadcast(b.id, cancelBtn); };
       activeContent.appendChild(cancelBtn);
     } else {
       var stopBtn = el('button', 'danger', 'Остановить трансляцию');
       stopBtn.type = 'button';
-      stopBtn.onclick = function () { stopBroadcast(stopBtn); };
+      stopBtn.onclick = function () { stopBroadcast(b.id, stopBtn); };
       activeContent.appendChild(stopBtn);
     }
 
@@ -576,10 +576,10 @@
     });
   }
 
-  function stopBroadcast(btn) {
+  function stopBroadcast(id, btn) {
     if (btn) btn.disabled = true;
     setLoading(true);
-    postJSON('/api/broadcast/stop', {}).then(function (r) {
+    postJSON('/api/broadcast/stop', { broadcast_id: id }).then(function (r) {
       if (r.ticket) return runBridgeJob(r.ticket);
       return null;
     }).then(function () {

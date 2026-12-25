@@ -318,8 +318,15 @@ func TestInPlaceBridgeFlowOverHTTP(t *testing.T) {
 	startTicket := startBody["ticket"].(string)
 	broadcastID := int64(startBody["broadcast_id"].(float64))
 
+	r, _, _ = doAPI(t, "POST", env.ts.URL+"/api/broadcast/stop", ps.token, ps.csrf, "application/json", map[string]any{})
+	require.Equal(t, http.StatusBadRequest, r.StatusCode)
+	r, stale, _ := doAPI(t, "POST", env.ts.URL+"/api/broadcast/stop", psOther.token, psOther.csrf, "application/json", map[string]any{"broadcast_id": broadcastID + 1})
+	require.Equal(t, http.StatusOK, r.StatusCode)
+	require.NotContains(t, stale, "ticket")
+
 	pending, err := env.st.BroadcastGet(broadcastID)
 	require.NoError(t, err)
+	require.Equal(t, models.BroadcastStarting, pending.Status)
 	require.NotNil(t, pending.VKOwnerID, "selected owner_id must be persisted at BroadcastCreate")
 	require.Equal(t, int64(-70448593), *pending.VKOwnerID)
 

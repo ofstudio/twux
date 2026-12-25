@@ -41,6 +41,13 @@ func (s *SQLiteStore) BroadcastUpdate(b *models.Broadcast) error {
 	return nil
 }
 
+// BroadcastFinish preserves concurrent VK closure confirmations.
+func (s *SQLiteStore) BroadcastFinish(id int64, status, message string, endedAt int64) error {
+	_, err := s.db.Exec(`UPDATE broadcasts SET status = ?, error = ?, ended_at = ? WHERE id = ?`,
+		status, message, endedAt, id)
+	return err
+}
+
 // BroadcastMarkVKClosed marks a broadcast's VK live as closed via Bridge.
 func (s *SQLiteStore) BroadcastMarkVKClosed(id int64) error {
 	if _, err := s.db.Exec(`UPDATE broadcasts SET vk_closed = 1 WHERE id = ?`, id); err != nil {
