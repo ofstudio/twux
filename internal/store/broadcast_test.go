@@ -199,3 +199,24 @@ func TestBroadcastList(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, list)
 }
+
+func TestBroadcastRecentChannels(t *testing.T) {
+	s := testStore(t)
+
+	channels, err := s.BroadcastRecentChannels(5)
+	require.NoError(t, err)
+	require.Empty(t, channels)
+
+	for _, ch := range []string{"alpha", "beta", "gamma", "alpha", "delta", "beta", "epsilon", ""} {
+		b := models.Broadcast{Channel: ch, Title: ch, Status: models.BroadcastEnded}
+		require.NoError(t, s.BroadcastCreate(&b))
+	}
+
+	channels, err = s.BroadcastRecentChannels(5)
+	require.NoError(t, err)
+	require.Equal(t, []string{"epsilon", "beta", "delta", "alpha", "gamma"}, channels)
+
+	channels, err = s.BroadcastRecentChannels(2)
+	require.NoError(t, err)
+	require.Equal(t, []string{"epsilon", "beta"}, channels)
+}

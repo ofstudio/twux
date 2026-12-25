@@ -33,7 +33,6 @@ func (v VK) LogValue() slog.Value {
 
 func (r Restream) LogValue() slog.Value {
 	return slog.GroupValue(
-		slog.Any("twitch_channels", r.TwitchChannels),
 		slog.String("quality", r.Quality),
 		slog.String("streamlink_bin", r.StreamlinkBin),
 		slog.String("ffmpeg_bin", r.FFmpegBin),

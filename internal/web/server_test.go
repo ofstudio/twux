@@ -19,6 +19,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/ofstudio/twux/internal/config"
+	"github.com/ofstudio/twux/internal/models"
 	"github.com/ofstudio/twux/internal/services"
 	"github.com/ofstudio/twux/internal/store"
 )
@@ -378,6 +379,35 @@ func TestInPlaceBridgeFlowOverHTTP(t *testing.T) {
 	require.Equal(t, http.StatusOK, r.StatusCode)
 	_, hasTicket := againClose["ticket"]
 	require.False(t, hasTicket)
+}
+
+func TestDashboardChannelSuggestions(t *testing.T) {
+	env := testServer(t)
+
+	for _, ch := range []string{"c1", "c2", "c3", "c1", "c4", "c5", "c6"} {
+		require.NoError(t, env.st.BroadcastCreate(&models.Broadcast{
+			Channel: ch, Title: ch, Status: models.BroadcastEnded,
+		}))
+	}
+
+	ps := openAppPage(t, env.ts.URL, webTestAllowedID)
+	require.NotContains(t, ps.html, `<datalist`)
+	require.Contains(t, ps.html, `id="channel-toggle"`)
+	require.Contains(t, ps.html, `type="button" class="combo-option"`)
+
+	start := strings.Index(ps.html, `<div id="channel-list"`)
+	require.GreaterOrEqual(t, start, 0)
+	end := strings.Index(ps.html[start:], `</div>`)
+	require.Greater(t, end, 0)
+	list := ps.html[start : start+end]
+
+	lastPos := -1
+	for _, want := range []string{`data-value="c6"`, `data-value="c5"`, `data-value="c4"`, `data-value="c1"`, `data-value="c3"`} {
+		pos := strings.Index(list, want)
+		require.Greater(t, pos, lastPos, "option %s must appear in most-recent-first order", want)
+		lastPos = pos
+	}
+	require.NotContains(t, list, `data-value="c2"`)
 }
 
 func signedBridgeQuery(appID int64, secret string, vkUserID int64, startParam string) string {

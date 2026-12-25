@@ -320,9 +320,9 @@ func (s *BroadcastService) History(limit int) ([]models.Broadcast, error) {
 	return s.db.BroadcastList(limit)
 }
 
-// TwitchChannels returns the predefined Twitch channels from config.
-func (s *BroadcastService) TwitchChannels() []string {
-	return s.cfg.TwitchChannels
+// RecentChannels returns distinct channel names from past broadcasts, most recently used first.
+func (s *BroadcastService) RecentChannels(limit int) ([]string, error) {
+	return s.db.BroadcastRecentChannels(limit)
 }
 
 func (s *BroadcastService) expireStalePendingLocked(now time.Time) {

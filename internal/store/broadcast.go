@@ -90,3 +90,20 @@ func (s *SQLiteStore) BroadcastList(limit int) ([]models.Broadcast, error) {
 	}
 	return list, nil
 }
+
+// BroadcastRecentChannels returns distinct channel names ordered by most recent broadcast, newest first.
+func (s *SQLiteStore) BroadcastRecentChannels(limit int) ([]string, error) {
+	var channels []string
+	if err := s.db.Select(
+		&channels,
+		`SELECT channel FROM broadcasts
+		 WHERE channel <> ''
+		 GROUP BY channel
+		 ORDER BY MAX(id) DESC
+		 LIMIT ?`,
+		limit,
+	); err != nil {
+		return nil, fmt.Errorf("failed to list recent channels: %w", err)
+	}
+	return channels, nil
+}

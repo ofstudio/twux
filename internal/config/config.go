@@ -43,13 +43,12 @@ type VK struct {
 
 // Restream is the restreaming pipeline configuration
 type Restream struct {
-	TwitchChannels []string      `env:"TWITCH_CHANNELS"`      // Predefined Twitch channels
-	Quality        string        `env:"STREAM_QUALITY"`       // Streamlink quality selector
-	StreamlinkBin  string        `env:"STREAMLINK_BIN"`       // Streamlink binary name or path
-	FFmpegBin      string        `env:"FFMPEG_BIN"`           // FFmpeg binary name or path
-	MaxRetries     int           `env:"RESTREAM_MAX_RETRIES"` // Max retries on pipeline failure
-	BackoffMin     time.Duration `env:"RESTREAM_BACKOFF_MIN"` // Initial backoff between retries
-	BackoffMax     time.Duration `env:"RESTREAM_BACKOFF_MAX"` // Maximum backoff between retries
+	Quality       string        `env:"STREAM_QUALITY"`       // Streamlink quality selector
+	StreamlinkBin string        `env:"STREAMLINK_BIN"`       // Streamlink binary name or path
+	FFmpegBin     string        `env:"FFMPEG_BIN"`           // FFmpeg binary name or path
+	MaxRetries    int           `env:"RESTREAM_MAX_RETRIES"` // Max retries on pipeline failure
+	BackoffMin    time.Duration `env:"RESTREAM_BACKOFF_MIN"` // Initial backoff between retries
+	BackoffMax    time.Duration `env:"RESTREAM_BACKOFF_MAX"` // Maximum backoff between retries
 }
 
 // Load loads configuration from [Default] and environment variables

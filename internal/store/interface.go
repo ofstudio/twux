@@ -33,6 +33,8 @@ type Store interface {
 	BroadcastActive() (models.Broadcast, error)
 	// BroadcastList returns the most recent broadcasts, newest first.
 	BroadcastList(limit int) ([]models.Broadcast, error)
+	// BroadcastRecentChannels returns distinct channel names ordered by most recent use, newest first.
+	BroadcastRecentChannels(limit int) ([]string, error)
 
 	// Close closes the underlying database connection.
 	Close() error

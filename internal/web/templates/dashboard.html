@@ -24,10 +24,17 @@
             <h2>Запустить трансляцию</h2>
             <form id="start-form">
                 <label for="channel">Канал Twitch</label>
-                <input type="text" id="channel" name="channel" list="twitch-channels" placeholder="имя канала или twitch.tv/..." autocomplete="off" required>
-                <datalist id="twitch-channels">
-                    {{ range .Channels }}<option value="{{ . }}">{{ end }}
-                </datalist>
+                <div class="combo" id="channel-combo">
+                    <input type="text" id="channel" name="channel" placeholder="имя канала или twitch.tv/..." autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" required>
+                    {{ if .Channels }}
+                    <button type="button" id="channel-toggle" class="combo-toggle" title="Выбрать из недавних каналов" aria-label="Выбрать из недавних каналов" aria-expanded="false">
+                        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10l5 5 5-5z"/></svg>
+                    </button>
+                    <div id="channel-list" class="combo-list" hidden>
+                        {{ range .Channels }}<button type="button" class="combo-option" data-value="{{ . }}">{{ . }}</button>{{ end }}
+                    </div>
+                    {{ end }}
+                </div>
 
                 <label for="title">Название трансляции в VK</label>
                 <input type="text" id="title" name="title" maxlength="255" required>

@@ -535,6 +535,66 @@
     document.documentElement.setAttribute('data-scheme', isDark ? 'dark' : 'light');
   }
 
+  (function initChannelCombo() {
+    var input = document.getElementById('channel');
+    var combo = document.getElementById('channel-combo');
+    var toggle = document.getElementById('channel-toggle');
+    var list = document.getElementById('channel-list');
+    if (!input || !combo || !toggle || !list) return;
+    var options = Array.prototype.slice.call(list.querySelectorAll('.combo-option'));
+
+    function closeList() {
+      list.hidden = true;
+      combo.className = 'combo';
+      toggle.setAttribute('aria-expanded', 'false');
+    }
+
+    function openList(filter) {
+      var query = filter ? input.value.trim().toLowerCase() : '';
+      var visible = 0;
+      options.forEach(function (opt) {
+        var value = opt.getAttribute('data-value') || '';
+        var match = !query || value.toLowerCase().indexOf(query) !== -1;
+        opt.hidden = !match;
+        if (match) visible++;
+      });
+      if (!visible) {
+        closeList();
+        return;
+      }
+      list.hidden = false;
+      combo.className = 'combo open';
+      toggle.setAttribute('aria-expanded', 'true');
+    }
+
+    toggle.addEventListener('click', function () {
+      if (list.hidden) {
+        openList(false);
+        input.focus();
+      } else {
+        closeList();
+      }
+    });
+    input.addEventListener('focus', function () { openList(true); });
+    input.addEventListener('input', function () { openList(true); });
+    input.addEventListener('keydown', function (ev) {
+      if (ev.key === 'Escape') closeList();
+    });
+
+    options.forEach(function (opt) {
+      opt.addEventListener('pointerdown', function (ev) { ev.preventDefault(); });
+      opt.addEventListener('click', function () {
+        input.value = opt.getAttribute('data-value') || '';
+        closeList();
+        input.focus();
+      });
+    });
+
+    document.addEventListener('click', function (ev) {
+      if (!combo.contains(ev.target)) closeList();
+    });
+  })();
+
   if (!bridge) {
     showStatusError('VK Bridge недоступен. Откройте Twux как мини-приложение внутри ВКонтакте.');
     return;

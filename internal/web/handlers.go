@@ -52,13 +52,18 @@ func (s *Server) dashboard(w http.ResponseWriter, r *http.Request) {
 		name = st.Name
 	}
 
+	channels, err := s.broadcasts.RecentChannels(5)
+	if err != nil {
+		s.log.ErrorContext(r.Context(), "[broadcast] recent channels error: "+err.Error())
+	}
+
 	s.render(w, r, "dashboard.body", "app-body", dashboardData{
 		SessionToken: token,
 		CSRF:         csrf,
 		AppID:        s.vk.AppID(),
 		Scope:        s.vk.Scope(),
 		APIVersion:   s.vk.APIVersion(),
-		Channels:     s.broadcasts.TwitchChannels(),
+		Channels:     channels,
 		VKName:       name,
 		VKUserID:     info.VKUserID,
 	})

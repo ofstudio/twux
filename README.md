@@ -33,7 +33,6 @@ Configuration is done via environment variables.
 | `VK_MINIAPP_SECRET`    | –             | **_Required._** Protected key of the VK mini-app from `dev.vk.ru`.                                                                    |
 | `VK_MINIAPP_ID`        | `54994709`    | _Optional._ VK mini-app ID. Must match the mini-app whose key is set in `VK_MINIAPP_SECRET`.                                          |
 | `HTTP_ADDR`            | `:8080`       | _Optional._ Listen address.                                                                                                           |
-| `TWITCH_CHANNELS`      | –             | _Optional._ Comma-separated Twitch channel names pre-filled in the channel selector. Any channel name can still be entered manually.  |
 | `VK_SCOPE`             | `video,wall`  | _Optional._ VK permissions requested via VK Bridge. `wall` is required for wall posts.                                                |
 | `VK_API_VERSION`       | `5.131`       | _Optional._ VK API version used for VK Bridge calls.                                                                                  |
 | `STREAM_QUALITY`       | `best`        | _Optional._ Streamlink quality selector.                                                                                              |
