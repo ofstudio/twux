@@ -201,53 +201,32 @@ func (s *Supervisor) attempt(ctx context.Context, p Params, onLine func(string))
 		}
 	}
 
+	// EOF can reach ffmpeg before streamlink exits. Whichever process
+	// succeeds first, allow its peer to finish and check both exit codes.
+	var timeout <-chan time.Time
 	for !slExited || !ffExited {
 		select {
 		case <-ctx.Done():
-			s.log.InfoContext(ctx, "[restream] stopping pipeline")
 			killAll()
 			return ctx.Err()
-
+		case <-timeout:
+			killAll()
+			return errors.New("pipeline did not finish within 30s of first process exit")
 		case slErr = <-slDone:
 			slExited = true
-			if slErr == nil {
-				// Source ended normally: give ffmpeg time to flush to RTMP.
-				select {
-				case ffErr = <-ffDone:
-					ffExited = true
-					if ffErr != nil {
-						return fmt.Errorf("ffmpeg failed after source end: %w", ffErr)
-					}
-					return nil
-				case <-time.After(30 * time.Second):
-					killAll()
-					return errors.New("ffmpeg did not finish within 30s after source ended")
-				case <-ctx.Done():
-					killAll()
-					return ctx.Err()
-				}
-			}
-			killAll()
-			return fmt.Errorf("streamlink exited: %w", slErr)
-
-		case ffErr = <-ffDone:
-			ffExited = true
-			if !slExited {
-				// ffmpeg died first: stop streamlink and fail the attempt.
-				killAll()
-				if ffErr != nil {
-					return fmt.Errorf("ffmpeg exited: %w", ffErr)
-				}
-				return errors.New("ffmpeg exited unexpectedly")
-			}
-			// Both processes finished.
-			if ffErr != nil {
-				return fmt.Errorf("ffmpeg exited: %w", ffErr)
-			}
 			if slErr != nil {
+				killAll()
 				return fmt.Errorf("streamlink exited: %w", slErr)
 			}
-			return nil
+		case ffErr = <-ffDone:
+			ffExited = true
+			if ffErr != nil {
+				killAll()
+				return fmt.Errorf("ffmpeg exited: %w", ffErr)
+			}
+		}
+		if timeout == nil {
+			timeout = time.After(30 * time.Second)
 		}
 	}
 	return nil

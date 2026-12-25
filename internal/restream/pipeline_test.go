@@ -49,6 +49,23 @@ func TestSourceEndsNormally(t *testing.T) {
 	mu.Unlock()
 }
 
+func TestSourceExitsAfterEOF(t *testing.T) {
+	for _, tc := range []struct {
+		code int
+		want string
+	}{{0, ReasonSourceEnded}, {1, ReasonFailed}} {
+		t.Run(tc.want, func(t *testing.T) {
+			sl := writeScript(t, "streamlink", fmt.Sprintf("echo data\nexec 1>&-\nsleep 0.1\nexit %d\n", tc.code))
+			ff := writeScript(t, "ffmpeg", "cat >/dev/null\n")
+			res := New().Run(t.Context(), Params{StreamlinkBin: sl, FFmpegBin: ff}, nil)
+			require.Equal(t, tc.want, res.Reason)
+			if tc.code != 0 {
+				require.ErrorContains(t, res.Err, "streamlink exited")
+			}
+		})
+	}
+}
+
 func TestRetriesExhaustedOnOffline(t *testing.T) {
 	counter := filepath.Join(t.TempDir(), "counter")
 	sl := writeScript(t, "streamlink", fmt.Sprintf("echo 1 >> %s\necho 'twitch: channel is offline' >&2\nexit 1\n", counter))
