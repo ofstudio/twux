@@ -18,7 +18,7 @@ type Stream struct {
 	URL       string `json:"url"` // public URL of the live on VK
 }
 
-// PublicURL returns the public URL of a VK video.
+// PublicURL returns the public VK Video Live URL of a VK live.
 func PublicURL(ownerID, videoID int64) string {
-	return fmt.Sprintf("https://vk.ru/video%d_%d", ownerID, videoID)
+	return fmt.Sprintf("https://vkvideo.ru/live%d_%d", ownerID, videoID)
 }

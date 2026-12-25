@@ -262,7 +262,7 @@ func TestVKBridgeStartAndStopTicketLogic(t *testing.T) {
 	require.True(t, res.Done)
 	require.NotNil(t, res.Stream)
 	require.Equal(t, "secret-key", res.Stream.Key)
-	require.Equal(t, "https://vk.ru/video-70448593_456239123", res.VKURL)
+	require.Equal(t, "https://vkvideo.ru/live-70448593_456239123", res.VKURL)
 
 	res2, err := svc.CompleteBridgeJob(u.ID, validIn)
 	require.NoError(t, err)

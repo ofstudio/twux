@@ -410,6 +410,20 @@ func TestDashboardChannelSuggestions(t *testing.T) {
 	require.NotContains(t, list, `data-value="c2"`)
 }
 
+func TestToBroadcastJSONLiveURL(t *testing.T) {
+	ownerID := int64(-223540376)
+	videoID := int64(456239205)
+
+	got := toBroadcastJSON(models.Broadcast{
+		VKOwnerID: &ownerID, VKVideoID: &videoID,
+		VKURL: "https://vk.ru/video-223540376_456239205",
+	})
+	require.Equal(t, "https://vkvideo.ru/live-223540376_456239205", got.VKURL)
+
+	got = toBroadcastJSON(models.Broadcast{})
+	require.Empty(t, got.VKURL)
+}
+
 func signedBridgeQuery(appID int64, secret string, vkUserID int64, startParam string) string {
 	p := url.Values{
 		"vk_app_id":  {strconv.FormatInt(appID, 10)},

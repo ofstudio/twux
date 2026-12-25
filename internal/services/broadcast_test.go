@@ -36,7 +36,7 @@ func bridgeTestStream() vk.Stream {
 		Key:     "key123",
 		VideoID: 456239999,
 		OwnerID: -70448593,
-		URL:     "https://vk.ru/video-70448593_456239999",
+		URL:     "https://vkvideo.ru/live-70448593_456239999",
 	}
 }
 

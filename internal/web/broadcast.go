@@ -102,12 +102,16 @@ func (s *Server) buildState(ctx context.Context, userID int64) (*stateResponse, 
 }
 
 func toBroadcastJSON(b models.Broadcast) broadcastJSON {
+	vkURL := b.VKURL
+	if b.VKOwnerID != nil && b.VKVideoID != nil && *b.VKVideoID > 0 {
+		vkURL = vk.PublicURL(*b.VKOwnerID, *b.VKVideoID)
+	}
 	return broadcastJSON{
 		ID:        b.ID,
 		Channel:   b.Channel,
 		Title:     b.Title,
 		VKVideoID: b.VKVideoID,
-		VKURL:     b.VKURL,
+		VKURL:     vkURL,
 		VKClosed:  b.VKClosed,
 		Status:    b.Status,
 		Error:     b.Error,
