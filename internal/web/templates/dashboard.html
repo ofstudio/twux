@@ -1,0 +1,68 @@
+{{ define "dashboard.body" }}
+<div id="app"
+     data-token="{{ .SessionToken }}"
+     data-csrf="{{ .CSRF }}"
+     data-app-id="{{ .AppID }}"
+     data-scope="{{ .Scope }}"
+     data-api-version="{{ .APIVersion }}"
+     data-vk-user-id="{{ .VKUserID }}">
+    <header class="bar">
+        <div class="brand">
+            <img src="/static/icon.svg" alt="" class="brand-icon">
+            <h1>Twux</h1>
+        </div>
+        <div id="vk-user-chip" class="user-chip">{{ .VKName }} (id{{ .VKUserID }})</div>
+    </header>
+    <main>
+        <div id="notice"></div>
+
+        <section id="active-section" class="section" hidden>
+            <div id="active-content"></div>
+        </section>
+
+        <section id="start-section" class="section">
+            <h2>Запустить трансляцию</h2>
+            <form id="start-form">
+                <label for="channel">Канал Twitch</label>
+                <input type="text" id="channel" name="channel" list="twitch-channels" placeholder="имя канала или twitch.tv/..." autocomplete="off" required>
+                <datalist id="twitch-channels">
+                    {{ range .Channels }}<option value="{{ . }}">{{ end }}
+                </datalist>
+
+                <label for="title">Название трансляции в VK</label>
+                <input type="text" id="title" name="title" maxlength="255" required>
+
+                <label for="description">Описание</label>
+                <textarea id="description" name="description" rows="2"></textarea>
+
+                <label for="group-select">Сообщество VK</label>
+                <div class="select-row">
+                    <select id="group-select" name="group_id" required>
+                        <option value="" selected disabled>Выберите сообщество</option>
+                    </select>
+                    <button type="button" id="refresh-groups-btn" class="icon-btn" title="Обновить список сообществ" aria-label="Обновить список сообществ">
+                        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17.65 6.35A7.95 7.95 0 0 0 12 4a8 8 0 1 0 7.73 10h-2.08A6 6 0 1 1 12 6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z"/></svg>
+                    </button>
+                </div>
+                <p id="groups-hint" class="muted">Если ваше сообщество не в списке — обновите его кнопкой справа. Список включает сообщества, где вы администратор.</p>
+
+                <label class="checkbox">
+                    <input type="checkbox" name="wall_post" value="1" checked>
+                    Опубликовать эфир на стене сообщества
+                </label>
+
+                <button type="submit" id="start-submit" class="primary wide">Запустить</button>
+            </form>
+            <p class="muted">Эфир в VK создаётся с вашего устройства через мини-приложение — токен VK на сервер не передаётся.</p>
+        </section>
+
+        <section class="section">
+            <h2>История трансляций</h2>
+            <p id="history-empty" class="muted">Трансляций ещё не было.</p>
+            <div id="history-list"></div>
+        </section>
+    </main>
+</div>
+<script src="/static/vk-bridge.js"></script>
+<script src="/static/app.js"></script>
+{{ end }}
