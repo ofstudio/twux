@@ -23,7 +23,7 @@ type HTTP struct {
 
 // DB is SQLite database configuration
 type DB struct {
-	Filepath string `env:"DB_FILEPATH,required"` // Path to database file
+	Filepath string `env:"DB_FILEPATH,required,notEmpty"` // Path to database file
 	Version  uint   // Required database schema version
 }
 

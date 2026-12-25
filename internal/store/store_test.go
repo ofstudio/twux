@@ -48,6 +48,34 @@ func TestUserUpsert(t *testing.T) {
 	require.NotEqual(t, user.ID, upper.ID)
 }
 
+func TestConcurrentFirstLogin(t *testing.T) {
+	s := testStore(t)
+	type result struct {
+		user models.User
+		err  error
+	}
+	start := make(chan struct{})
+	results := make(chan result, 16)
+	for range cap(results) {
+		go func() {
+			<-start
+			u, err := s.UserUpsert("alice")
+			results <- result{u, err}
+		}()
+	}
+	close(start)
+	var first models.User
+	for i := range cap(results) {
+		got := <-results
+		require.NoError(t, got.err)
+		if i == 0 {
+			first = got.user
+			require.Positive(t, first.ID)
+		}
+		require.Equal(t, first, got.user)
+	}
+}
+
 func TestUserGet(t *testing.T) {
 	s := testStore(t)
 

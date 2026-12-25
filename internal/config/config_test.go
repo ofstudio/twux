@@ -17,6 +17,13 @@ func setRequiredEnv(t *testing.T) {
 	t.Setenv("VK_MINIAPP_SECRET", "protected-key")
 }
 
+func TestEmptyDBFilepath(t *testing.T) {
+	setRequiredEnv(t)
+	t.Setenv("DB_FILEPATH", "")
+	_, err := Load()
+	require.ErrorContains(t, err, "DB_FILEPATH")
+}
+
 func TestLoadDefaults(t *testing.T) {
 	setRequiredEnv(t)
 

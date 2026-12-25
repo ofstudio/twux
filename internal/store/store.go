@@ -30,23 +30,13 @@ func (s *SQLiteStore) Close() error {
 // UserUpsert creates a user or returns the existing one with the given login.
 func (s *SQLiteStore) UserUpsert(login string) (models.User, error) {
 	var user models.User
-	err := s.db.Get(&user, `SELECT * FROM users WHERE login = ?`, login)
-	switch {
-	case errors.Is(err, sql.ErrNoRows):
-		res, err := s.db.Exec(`INSERT INTO users (login) VALUES (?)`, login)
-		if err != nil {
-			return models.User{}, fmt.Errorf("failed to create user: %w", err)
-		}
-		id, err := res.LastInsertId()
-		if err != nil {
-			return models.User{}, fmt.Errorf("failed to get user ID: %w", err)
-		}
-		return s.UserGet(id)
-	case err != nil:
-		return models.User{}, fmt.Errorf("failed to get user: %w", err)
-	default:
-		return user, nil
+	err := s.db.Get(&user, `INSERT INTO users (login) VALUES (?)
+		ON CONFLICT(login) DO UPDATE SET login = excluded.login
+		RETURNING *`, login)
+	if err != nil {
+		return models.User{}, fmt.Errorf("failed to upsert user: %w", err)
 	}
+	return user, nil
 }
 
 // UserGet returns the user by ID.
