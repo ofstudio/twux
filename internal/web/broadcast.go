@@ -29,6 +29,7 @@ type broadcastJSON struct {
 
 type stateResponse struct {
 	Active          *broadcastJSON  `json:"active"`
+	Channels        []string        `json:"channels"`
 	History         []broadcastJSON `json:"history"`
 	Groups          []vk.Group      `json:"groups"`
 	SelectedGroupID int64           `json:"selected_group_id"`
@@ -55,6 +56,13 @@ func (s *Server) buildState(ctx context.Context, userID int64) (*stateResponse, 
 	history, err := s.broadcasts.History(20)
 	if err != nil {
 		return nil, err
+	}
+	channels, err := s.broadcasts.RecentChannels(recentChannelLimit)
+	if err != nil {
+		return nil, err
+	}
+	if channels == nil {
+		channels = []string{}
 	}
 	groups, savedOwner, err := s.vk.AccountGroups(ctx, userID)
 	if err != nil && !errors.Is(err, services.ErrVKNotConnected) {
@@ -84,6 +92,7 @@ func (s *Server) buildState(ctx context.Context, userID int64) (*stateResponse, 
 	}
 
 	resp := &stateResponse{
+		Channels:        channels,
 		History:         make([]broadcastJSON, 0, len(history)),
 		Groups:          groups,
 		SelectedGroupID: defaultGroupID,

@@ -7,6 +7,8 @@ import (
 	"github.com/ofstudio/twux/internal/services"
 )
 
+const recentChannelLimit = 5
+
 type dashboardData struct {
 	SessionToken string
 	CSRF         string
@@ -52,7 +54,7 @@ func (s *Server) dashboard(w http.ResponseWriter, r *http.Request) {
 		name = st.Name
 	}
 
-	channels, err := s.broadcasts.RecentChannels(5)
+	channels, err := s.broadcasts.RecentChannels(recentChannelLimit)
 	if err != nil {
 		s.log.ErrorContext(r.Context(), "[broadcast] recent channels error: "+err.Error())
 	}

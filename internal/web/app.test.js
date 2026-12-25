@@ -175,3 +175,33 @@ test('ambiguous start does not close an accepted live or resend credentials in a
   assert.deepEqual(reports.at(-1).stream, { owner_id: -10, video_id: 77 });
   assert.ok(!app.calls.includes('video.stopStreaming'));
 });
+
+test('recent channels appear on poll and the arrow ignores the current filter', async () => {
+  const state = { channels: [] };
+  const { elements, poll } = await dashboard({ state });
+  const input = elements.channel;
+  const toggle = elements['channel-toggle'];
+  const list = elements['channel-list'];
+  assert.equal(toggle.hidden, true);
+  state.channels = ['new', 'older'];
+  poll();
+  await flush();
+  assert.equal(toggle.hidden, false);
+  input.value = 'missing';
+  input.focus();
+  assert.equal(list.hidden, true);
+  toggle.onclick();
+  assert.equal(list.hidden, false);
+  assert.deepEqual(list.children.map(child => child.textContent), state.channels);
+  assert.ok(list.children.every(child => !child.hidden));
+  poll();
+  await flush();
+  assert.equal(list.hidden, false);
+  list.children[1].onclick();
+  assert.equal(input.value, 'older');
+  assert.equal(list.hidden, true);
+  state.channels = ['latest'];
+  poll();
+  await flush();
+  assert.deepEqual(list.children.map(child => child.textContent), ['latest']);
+});

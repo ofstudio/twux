@@ -509,6 +509,7 @@
     renderGroups(st.groups || [], st.selected_group_id);
     renderActive(st.active);
     renderHistory(st.history);
+    renderChannels(st.channels || []);
     startSection.hidden = !!st.active;
     startSubmit.disabled = startFormBusy || !!st.active || pendingJobs > 0;
   }
@@ -616,12 +617,12 @@
     document.documentElement.setAttribute('data-scheme', isDark ? 'dark' : 'light');
   }
 
-  (function initChannelCombo() {
+  var renderChannels = (function initChannelCombo() {
     var input = document.getElementById('channel');
     var combo = document.getElementById('channel-combo');
     var toggle = document.getElementById('channel-toggle');
     var list = document.getElementById('channel-list');
-    if (!input || !combo || !toggle || !list) return;
+    if (!input || !combo || !toggle || !list) return function () {};
     var options = Array.prototype.slice.call(list.querySelectorAll('.combo-option'));
 
     function closeList() {
@@ -650,8 +651,8 @@
 
     toggle.addEventListener('click', function () {
       if (list.hidden) {
-        openList(false);
         input.focus();
+        openList(false);
       } else {
         closeList();
       }
@@ -662,18 +663,37 @@
       if (ev.key === 'Escape') closeList();
     });
 
-    options.forEach(function (opt) {
+    function bindOption(opt) {
       opt.addEventListener('pointerdown', function (ev) { ev.preventDefault(); });
       opt.addEventListener('click', function () {
         input.value = opt.getAttribute('data-value') || '';
-        closeList();
         input.focus();
+        closeList();
       });
-    });
+    }
+    options.forEach(bindOption);
 
     document.addEventListener('click', function (ev) {
       if (!combo.contains(ev.target)) closeList();
     });
+
+    return function (channels) {
+      if (channels.length === options.length && channels.every(function (ch, i) {
+        return options[i].getAttribute('data-value') === ch;
+      })) return;
+
+      closeList();
+      toggle.hidden = !channels.length;
+      clear(list);
+      options = channels.map(function (ch) {
+        var opt = el('button', 'combo-option', ch);
+        opt.type = 'button';
+        opt.setAttribute('data-value', ch);
+        bindOption(opt);
+        list.appendChild(opt);
+        return opt;
+      });
+    };
   })();
 
   if (!bridge) {

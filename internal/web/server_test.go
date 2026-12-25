@@ -401,11 +401,19 @@ func TestInPlaceBridgeFlowOverHTTP(t *testing.T) {
 func TestDashboardChannelSuggestions(t *testing.T) {
 	env := testServer(t)
 
+	empty := openAppPage(t, env.ts.URL, webTestAllowedID)
+	require.Contains(t, empty.html, `id="channel-toggle" class="combo-toggle" hidden`)
+	require.Contains(t, empty.html, `id="channel-list"`)
+
 	for _, ch := range []string{"c1", "c2", "c3", "c1", "c4", "c5", "c6"} {
 		require.NoError(t, env.st.BroadcastCreate(&models.Broadcast{
 			Channel: ch, Title: ch, Status: models.BroadcastEnded,
 		}))
 	}
+
+	resp, state, _ := doAPI(t, "GET", env.ts.URL+"/api/state", empty.token, "", "", nil)
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	require.Equal(t, []any{"c6", "c5", "c4", "c1", "c3"}, state["channels"])
 
 	ps := openAppPage(t, env.ts.URL, webTestAllowedID)
 	require.NotContains(t, ps.html, `<datalist`)
