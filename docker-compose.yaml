@@ -1,0 +1,29 @@
+# This is an example of how to run the app in production
+# behind traefik as a reverse proxy with Let's Encrypt certificates.
+#
+# Traefik is a modern HTTP reverse proxy and load balancer
+# https://doc.traefik.io/traefik/v3.1/
+
+services:
+
+  app:
+    # Set ${VERSION} with the current version of the app
+    # Current version can be found at:
+    # https://github.com/ofstudio/twux/pkgs/container/twux
+    image: ghcr.io/ofstudio/twux:${VERSION}
+    restart: always
+    volumes:
+      # Replace `/path/to/data` with the path to the path on local machine
+      - /path/to/data:/data
+    environment:
+      DOMAIN: ${DOMAIN}
+      VK_MINIAPP_ID: ${VK_MINIAPP_ID}
+      VK_MINIAPP_SECRET: ${VK_MINIAPP_SECRET}
+      VK_SCOPE: ${VK_SCOPE:-video,wall}
+      VK_API_VERSION: ${VK_API_VERSION:-5.131}
+      ALLOWED_VK_USERS: ${ALLOWED_VK_USERS}
+    labels:
+      - traefik.enable=true
+      - traefik.http.routers.twux.rule=Host(`${DOMAIN}`)
+      - traefik.http.routers.twux.entrypoints=websecure
+      - traefik.http.routers.twux.tls.certresolver=le

@@ -1,0 +1,13 @@
+.git
+.idea
+.run
+playground
+docs
+.env*
+.dockerignore
+.gitignore
+*.md
+LICENSE
+Dockerfile
+docker-compose*.yaml
+.DS_Store

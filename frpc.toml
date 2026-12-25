@@ -1,0 +1,20 @@
+# A fast reverse proxy to help you expose a local server 
+# behind a NAT or firewall to the internet
+# https://github.com/fatedier/frp 
+# brew install frpc
+
+serverAddr = "{{ .Envs.FRP_SERVER }}"
+serverPort = 443
+
+transport.protocol = "wss"
+transport.tls.useSystemCa = true
+
+auth.method = "token"
+auth.token = "{{ .Envs.FRP_TOKEN }}"
+
+[[proxies]]
+name = "local-dev"
+type = "tcp"
+localIP = "127.0.0.1"
+localPort = 8080
+remotePort = 8080

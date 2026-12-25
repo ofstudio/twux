@@ -1,0 +1,10 @@
+# Local environment — never commit .env* files with real values
+.env*
+!.env.example
+
+# Local development artifacts (DB, temp binary, tunnel URL)
+playground/
+
+# Build artifacts and OS junk
+/twux
+.DS_Store
