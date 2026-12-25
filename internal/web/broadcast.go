@@ -182,7 +182,9 @@ func (s *Server) apiBroadcastStart(w http.ResponseWriter, r *http.Request) {
 	})
 	if err != nil {
 		s.log.WarnContext(r.Context(), "[broadcast] start ticket error: "+err.Error())
-		s.broadcasts.CancelPending(b.ID, "не удалось создать задачу запуска VK")
+		if saveErr := s.broadcasts.FailPreparedStream(b.ID, *b.VKOwnerID, 0, "не удалось создать задачу запуска VK"); saveErr != nil {
+			s.log.ErrorContext(r.Context(), "[broadcast] failed to cancel start", "error", saveErr)
+		}
 		writeBridgeError(w, err)
 		return
 	}
@@ -226,7 +228,11 @@ func (s *Server) apiBroadcastVKClose(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	b, err := s.broadcasts.Get(req.BroadcastID)
-	if err != nil || b.VKVideoID == nil || b.VKOwnerID == nil || b.VKClosed {
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": "не удалось загрузить трансляцию"})
+		return
+	}
+	if b.VKVideoID == nil || b.VKOwnerID == nil || b.VKClosed {
 		writeJSON(w, http.StatusOK, map[string]any{"done": true, "broadcast_id": req.BroadcastID})
 		return
 	}

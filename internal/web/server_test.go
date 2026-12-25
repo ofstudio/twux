@@ -48,17 +48,18 @@ func testServer(t *testing.T) *testEnv {
 		AllowedVKUsers: []int64{webTestAllowedID, webTestAllowedID2},
 		SessionTTL:     time.Hour,
 	}, st)
-	vkService := services.NewVKService(config.VK{
-		MiniAppID:     webTestAppID,
-		MiniAppSecret: webTestSecret,
-		Scope:         "video,wall",
-		APIVersion:    "5.131",
-	}, st)
 	broadcasts := services.NewBroadcastService(config.Restream{
 		StreamlinkBin: "twux-test-nonexistent-sl",
 		FFmpegBin:     "twux-test-nonexistent-ff",
 		MaxRetries:    0,
 	}, st)
+	t.Cleanup(broadcasts.Shutdown)
+	vkService := services.NewVKService(config.VK{
+		MiniAppID:     webTestAppID,
+		MiniAppSecret: webTestSecret,
+		Scope:         "video,wall",
+		APIVersion:    "5.131",
+	}, st, broadcasts)
 	srv := NewServer(config.HTTP{Addr: ":0"}, auth, vkService, broadcasts)
 	ts := httptest.NewServer(srv.http.Handler)
 	t.Cleanup(ts.Close)
@@ -353,7 +354,7 @@ func TestInPlaceBridgeFlowOverHTTP(t *testing.T) {
 	require.Equal(t, int64(456239111), *found.VKVideoID)
 	require.Equal(t, int64(-70448593), *found.VKOwnerID)
 
-	// Duplicate completion callback is idempotent and returns Stream == nil inside.
+	// Duplicate completion callback is idempotent.
 	r, dupDone, _ := doAPI(t, "POST", env.ts.URL+"/api/vk/bridge/complete", ps.token, ps.csrf, "application/json", map[string]any{
 		"ticket": startTicket, "launch_query": ps.launchQuery, "ok": true,
 		"stream": map[string]any{

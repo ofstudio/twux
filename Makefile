@@ -15,3 +15,7 @@ test:
 # Запустить все тесты с детектором гонок.
 test-race:
 	go test -race ./...
+
+# Проверить интерфейс и VK Bridge без браузера и внешних зависимостей.
+test-web:
+	node --test internal/web/app.test.js

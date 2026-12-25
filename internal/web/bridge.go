@@ -26,21 +26,22 @@ type bridgeCompleteRequest struct {
 	Ticket      string     `json:"ticket"`
 	LaunchQuery string     `json:"launch_query"`
 	OK          bool       `json:"ok"`
-	Error       string     `json:"error"`
+	ErrorCode   int        `json:"error_code"`
 	Name        string     `json:"name"`
 	Groups      []vk.Group `json:"groups"`
 	Stream      vk.Stream  `json:"stream"`
 }
 
 type bridgeCompleteResponse struct {
-	OK        bool   `json:"ok"`
-	Done      bool   `json:"done"`
-	Retryable bool   `json:"retryable"`
-	Message   string `json:"message,omitempty"`
-	VKURL     string `json:"vk_url,omitempty"`
-	Cancelled bool   `json:"cancelled,omitempty"`
-	GroupID   int64  `json:"group_id,omitempty"`
-	VideoID   int64  `json:"video_id,omitempty"`
+	BroadcastID int64  `json:"broadcast_id,omitempty"`
+	OK          bool   `json:"ok"`
+	Done        bool   `json:"done"`
+	Retryable   bool   `json:"retryable"`
+	Message     string `json:"message,omitempty"`
+	VKURL       string `json:"vk_url,omitempty"`
+	Cancelled   bool   `json:"cancelled,omitempty"`
+	GroupID     int64  `json:"group_id,omitempty"`
+	VideoID     int64  `json:"video_id,omitempty"`
 }
 
 func (s *Server) staticJS(content []byte) http.HandlerFunc {
@@ -88,7 +89,7 @@ func (s *Server) bridgeComplete(w http.ResponseWriter, r *http.Request) {
 		Ticket:      req.Ticket,
 		LaunchQuery: req.LaunchQuery,
 		OK:          req.OK,
-		Error:       req.Error,
+		ErrorCode:   req.ErrorCode,
 		Name:        req.Name,
 		Groups:      req.Groups,
 		Stream:      req.Stream,
@@ -98,60 +99,16 @@ func (s *Server) bridgeComplete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Cleanup path: VK live was created in Bridge, but start was cancelled on server —
-	// app page immediately calls video.stopStreaming for these coordinates.
-	if res.Cancelled {
-		writeJSON(w, http.StatusOK, bridgeCompleteResponse{
-			OK:        true,
-			Cancelled: true,
-			GroupID:   res.GroupID,
-			VideoID:   res.VideoID,
-			Message:   res.Message,
-		})
-		return
-	}
-
-	if res.Kind == services.JobStop && res.Done {
-		if err := s.broadcasts.MarkVKClosed(res.BroadcastID); err != nil {
-			s.log.ErrorContext(r.Context(), "[bridge] failed to mark vk closed: "+err.Error(), "broadcast_id", res.BroadcastID)
-			writeJSON(w, http.StatusInternalServerError, map[string]any{"error": "не удалось сохранить закрытие эфира"})
-			return
-		}
-	}
-
-	if res.Kind == services.JobStart && res.Done && res.Stream != nil {
-		if err := s.broadcasts.StartPreparedStream(r.Context(), res.BroadcastID, *res.Stream); err != nil {
-			if errors.Is(err, services.ErrBroadcastNotPending) {
-				writeJSON(w, http.StatusOK, bridgeCompleteResponse{
-					OK:        true,
-					Cancelled: true,
-					GroupID:   res.GroupID,
-					VideoID:   res.VideoID,
-					Message:   "Запуск трансляции был отменён.",
-				})
-				return
-			}
-			s.log.ErrorContext(r.Context(), "[bridge] failed to start pipeline: "+err.Error(), "broadcast_id", res.BroadcastID)
-			writeJSON(w, http.StatusInternalServerError, bridgeCompleteResponse{
-				Cancelled: true,
-				GroupID:   res.GroupID,
-				VideoID:   res.VideoID,
-				Message:   "Эфир создан, но twux не смог запустить рестрим — сейчас закроем его, можно повторить.",
-			})
-			return
-		}
-	}
-
-	if res.Kind == services.JobStart && !res.Done && !res.Retryable && !res.Cancelled {
-		s.broadcasts.CancelPending(res.BroadcastID, res.Message)
-	}
-
 	writeJSON(w, http.StatusOK, bridgeCompleteResponse{
-		OK:        true,
-		Done:      res.Done,
-		Retryable: res.Retryable,
-		Message:   res.Message,
-		VKURL:     res.VKURL,
+		OK:          true,
+		BroadcastID: res.BroadcastID,
+		Cancelled:   res.Cancelled,
+		GroupID:     res.GroupID,
+		VideoID:     res.VideoID,
+		Done:        res.Done,
+		Retryable:   res.Retryable,
+		Message:     res.Message,
+		VKURL:       res.VKURL,
 	})
 }
 

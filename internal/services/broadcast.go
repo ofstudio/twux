@@ -245,7 +245,6 @@ func (s *BroadcastService) Stop(_ context.Context, broadcastID int64) (*models.B
 	if b.Status == models.BroadcastStarting && b.VKVideoID == nil {
 		b.Status = models.BroadcastEnded
 		b.EndedAt = &now
-		b.VKClosed = true
 		if err = s.db.BroadcastUpdate(&b); err != nil {
 			return nil, fmt.Errorf("failed to cancel pending broadcast: %w", err)
 		}
@@ -256,23 +255,37 @@ func (s *BroadcastService) Stop(_ context.Context, broadcastID int64) (*models.B
 	return &b, nil
 }
 
-// CancelPending marks an unlaunched `starting` broadcast as failed with a reason.
-func (s *BroadcastService) CancelPending(broadcastID int64, reason string) {
+// FailPreparedStream also handles late VK results after cancellation or expiry.
+// Only the first report may attach a video, so retries cannot reopen a closed live.
+func (s *BroadcastService) FailPreparedStream(broadcastID, ownerID, videoID int64, reason string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
 	b, err := s.db.BroadcastGet(broadcastID)
-	if err != nil || b.Status != models.BroadcastStarting || b.VKVideoID != nil {
-		return
+	if err != nil {
+		return err
 	}
-	now := time.Now().Unix()
-	b.Status = models.BroadcastFailed
-	b.Error = reason
-	b.EndedAt = &now
-	if err = s.db.BroadcastUpdate(&b); err != nil {
-		s.log.Error("[broadcast] failed to save cancelled start: " + err.Error())
+	if b.VKOwnerID == nil || *b.VKOwnerID != ownerID {
+		return ErrInvalidStream
 	}
-	s.log.Warn("[broadcast] pending start cancelled", "id", broadcastID, "reason", reason)
+	if b.VKVideoID != nil {
+		if *b.VKVideoID != videoID || b.IsActive() {
+			return ErrBroadcastNotPending
+		}
+		return nil
+	}
+	if b.Status == models.BroadcastStarting {
+		now := time.Now().Unix()
+		b.Status = models.BroadcastFailed
+		b.Error = reason
+		b.EndedAt = &now
+	}
+	if videoID > 0 {
+		b.VKVideoID = &videoID
+		b.VKURL = vk.PublicURL(ownerID, videoID)
+		b.VKClosed = false
+	}
+	return s.db.BroadcastUpdate(&b)
 }
 
 // MarkVKClosed records that video.stopStreaming succeeded via Bridge.

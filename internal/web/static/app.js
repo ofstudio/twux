@@ -19,7 +19,8 @@
   var apiVersion = root.getAttribute('data-api-version') || '5.131';
   var launchQuery = window.location.search.replace(/^\?/, '');
 
-  var jobRunning = false;
+  var jobQueue = Promise.resolve();
+  var pendingJobs = 0;
   var startFormBusy = false;
   var lastState = null;
   var lastActiveKey = null;
@@ -65,20 +66,20 @@
     noticeEl.textContent = text || '';
   }
 
+  function bridgeErrorCode(e) {
+    if (!e) return 0;
+    var fields = [e.error_data, e.error, e.data, e];
+    for (var i = 0; i < fields.length; i++) {
+      var code = fields[i] && fields[i].error_code;
+      if (/^[1-9][0-9]{0,5}$/.test(code)) return Number(code);
+    }
+    return 0;
+  }
+
   function errorText(e) {
-    if (!e) return 'Неизвестная ошибка';
-    if (e.message && typeof e.message === 'string') return e.message.slice(0, 300);
-    if (e.error_msg) return String(e.error_msg).slice(0, 300);
-    if (e.error) {
-      if (typeof e.error === 'string') return e.error.slice(0, 300);
-      if (e.error.error_msg) return String(e.error.error_msg).slice(0, 300);
-      if (e.error.message) return String(e.error.message).slice(0, 300);
-    }
-    try {
-      return JSON.stringify(e).slice(0, 300);
-    } catch (_) {
-      return String(e);
-    }
+    if (e instanceof Error) return e.message.slice(0, 300);
+    var code = bridgeErrorCode(e);
+    return code ? 'Ошибка VK Bridge (код ' + code + ')' : 'Неизвестная ошибка VK Bridge';
   }
 
   function apiFetch(path, method, payload) {
@@ -93,14 +94,11 @@
       credentials: 'same-origin',
       body: payload !== undefined ? JSON.stringify(payload) : undefined
     }).then(function (resp) {
+      if (resp.ok) return resp.json();
       return resp.json().catch(function () { return {}; }).then(function (data) {
-        if (!resp.ok) {
-          var err = new Error(data.error || ('HTTP ' + resp.status));
-          err.status = resp.status;
-          err.data = data;
-          throw err;
-        }
-        return data;
+        var err = new Error((data && data.error) || ('HTTP ' + resp.status));
+        err.status = resp.status;
+        throw err;
       });
     });
   }
@@ -128,29 +126,20 @@
 
   function isAuthOrScopeError(e) {
     if (!e) return false;
-    var codes = [e.error_code, e.error && e.error.error_code, e.data && e.data.error_code];
-    for (var i = 0; i < codes.length; i++) {
-      if (codes[i] === 5 || codes[i] === 15 || codes[i] === 27) return true;
-    }
-    var msg = JSON.stringify(e).toLowerCase();
+    if ([5, 7, 15, 27].indexOf(bridgeErrorCode(e)) !== -1) return true;
+    var detail = e.error_data || e.error || e;
+    var msg = String(detail.error_msg || detail.message || e.message || '').toLowerCase();
     return msg.indexOf('access_token') !== -1 || msg.indexOf('access denied') !== -1;
   }
 
   // Silent token first, explicit consent scope on auth/scope error.
-  function withBridgeToken(fn) {
-    var usedToken = null;
-    return getToken('').then(function (t) {
-      usedToken = t;
-      return fn(t);
-    }).then(undefined, function (e) {
+  async function withBridgeToken(fn) {
+    try {
+      return await fn(await getToken(''));
+    } catch (e) {
       if (!isAuthOrScopeError(e)) throw e;
-      return getToken(defaultScope).then(function (t) {
-        usedToken = t;
-        return fn(t);
-      });
-    }).then(function (res) {
-      return { result: res, token: usedToken };
-    });
+      return fn(await getToken(defaultScope));
+    }
   }
 
   function fetchGroups(accessToken) {
@@ -177,111 +166,85 @@
 
   function completeJobWithRetry(ticket, payload) {
     return completeJob(ticket, payload).catch(function (err) {
-      // Retry only on transport failure (no HTTP status): server deduplicates done jobs.
-      if (!err || err.status) throw err;
+      // A truncated success response is ambiguous too. Reuse the same ticket.
+      if (!err || (err.status && err.status < 500)) throw err;
       return new Promise(function (resolve) { setTimeout(resolve, 500); }).then(function () {
         return completeJob(ticket, payload);
       });
     });
   }
 
-  function reportFailure(ticket, err) {
-    return postJSON('/api/vk/bridge/complete', {
-      ticket: ticket,
-      launch_query: launchQuery,
-      ok: false,
-      error: errorText(err)
-    }).catch(function () { return null; });
-  }
-
-  function cleanupVkStream(accessToken, groupId, videoId) {
-    if (!accessToken || !groupId || !videoId) return Promise.resolve();
-    return callApi(accessToken, 'video.stopStreaming', { group_id: groupId, video_id: videoId }).catch(function () {});
-  }
-
+  // Serialize issued tickets even if the previous job failed. A stop request
+  // can still cancel a pending server-side start while VK is creating a live.
   function runBridgeJob(ticket) {
-    if (!bridge) return Promise.reject(new Error('VK Bridge недоступен: откройте приложение внутри VK.'));
-    if (jobRunning) return Promise.resolve({ skipped: true });
-    jobRunning = true;
-    var jobLoaded = false;
-    var currentToken = null;
+    pendingJobs++;
+    var job = jobQueue.then(function () { return executeBridgeJob(ticket); })
+      .finally(function () { pendingJobs--; });
+    jobQueue = job.catch(function () {});
+    return job;
+  }
 
-    return postJSON('/api/vk/bridge/job', { ticket: ticket, launch_query: launchQuery }).then(function (spec) {
-      jobLoaded = true;
-      if (spec.state === 'done') return { done: true, alreadyDone: true };
+  async function executeBridgeJob(ticket) {
+    if (!bridge) throw new Error('VK Bridge недоступен: откройте приложение внутри VK.');
+    var spec = await postJSON('/api/vk/bridge/job', { ticket: ticket, launch_query: launchQuery });
+    if (spec.state === 'done') return { done: true };
 
+    var created;
+    var res;
+    try {
+      var payload;
       if (spec.kind === 'refresh') {
-        return withBridgeToken(function (t) {
-          currentToken = t;
+        var profile = await withBridgeToken(function (t) {
           return Promise.all([fetchGroups(t), fetchUserName(t)]);
-        }).then(function (r) {
-          return completeJob(ticket, { groups: r.result[0], name: r.result[1] });
-        }).then(function (res) {
-          if (!res.done) throw new Error('VK не завершил обновление списка');
-          return { ok: true };
         });
-      }
-
-      if (spec.kind === 'start') {
-        var streamParams = {
-          group_id: spec.group_id,
-          name: spec.title,
-          wallpost: spec.wallpost ? 1 : 0
-        };
-        if (spec.description) streamParams.description = spec.description;
-        return withBridgeToken(function (t) {
-          currentToken = t;
-          return callApi(t, 'video.startStreaming', streamParams);
-        }).then(function (r) {
-          var s = r.result;
-          if (!s || !s.video_id || !s.owner_id || !s.stream || !s.stream.url || !s.stream.key) {
-            throw new Error('VK вернул неполный ответ при создании эфира');
-          }
-          return completeJobWithRetry(ticket, {
-            stream: {
-              owner_id: s.owner_id,
-              video_id: s.video_id,
-              rtmp_server: s.stream.url,
-              rtmp_key: s.stream.key
-            }
-          });
-        }).then(function (res) {
-          if (res.cancelled) {
-            return cleanupVkStream(currentToken, res.group_id, res.video_id).then(function () {
-              return { cancelled: true, message: res.message || 'Запуск отменён.' };
-            });
-          }
-          return { ok: true };
+        payload = { groups: profile[0], name: profile[1] };
+      } else if (spec.kind === 'start') {
+        var params = { group_id: spec.group_id, name: spec.title, wallpost: spec.wallpost ? 1 : 0 };
+        if (spec.description) params.description = spec.description;
+        var live = await withBridgeToken(function (t) {
+          return callApi(t, 'video.startStreaming', params);
         });
-      }
-
-      if (spec.kind === 'stop') {
-        return withBridgeToken(function (t) {
-          currentToken = t;
+        // Keep only verified public coordinates for failure reports, never RTMP keys.
+        if (live && Number(live.owner_id) === -spec.group_id && Number.isSafeInteger(Number(live.video_id)) && live.video_id > 0) {
+          created = { owner_id: -spec.group_id, video_id: Number(live.video_id) };
+        }
+        if (!created || !live.stream || !live.stream.url || !live.stream.key) {
+          throw new Error('VK вернул неполный ответ при создании эфира');
+        }
+        payload = { stream: {
+          owner_id: created.owner_id, video_id: created.video_id,
+          rtmp_server: live.stream.url, rtmp_key: live.stream.key
+        } };
+      } else if (spec.kind === 'stop') {
+        await withBridgeToken(function (t) {
           return callApi(t, 'video.stopStreaming', { group_id: spec.group_id, video_id: spec.video_id });
-        }).then(function () {
-          return completeJob(ticket, { stream: { video_id: spec.video_id } });
-        }).then(function () {
-          return { ok: true };
         });
+        payload = { stream: { video_id: spec.video_id } };
+      } else {
+        throw new Error('Неизвестный тип задачи VK');
       }
+      res = await completeJobWithRetry(ticket, payload);
+    } catch (e) {
+      if (spec.kind === 'stop' && payload) throw e; // VK already confirmed closure.
+      // A lost response may hide a successful start. Only close after the
+      // server confirms rejection for this exact ticket.
+      res = await completeJobWithRetry(ticket, { ok: false, error_code: bridgeErrorCode(e), stream: created });
+      if (!res.done && !res.cancelled) throw e;
+    }
 
-      throw new Error('Неизвестный тип задачи VK');
-    }).catch(function (e) {
-      var data = e && e.data;
-      if (data && data.cancelled && data.group_id && data.video_id) {
-        return cleanupVkStream(currentToken, data.group_id, data.video_id).then(function () {
-          return { cancelled: true, message: data.message || 'Запуск отменён.' };
-        });
+    if (res.cancelled && res.broadcast_id && res.video_id) {
+      try {
+        var close = await postJSON('/api/broadcast/vk-close', { broadcast_id: res.broadcast_id });
+        // Part of the current job. Enqueuing behind ourselves would deadlock.
+        if (close.ticket) await executeBridgeJob(close.ticket);
+        else if (!close.done) throw new Error('Сервер не подтвердил закрытие.');
+      } catch (e) {
+        throw new Error('Не удалось закрыть эфир в VK. Повторите закрытие из истории. ' + errorText(e));
       }
-      if (!jobLoaded) throw e;
-      return reportFailure(ticket, e).then(function (res) {
-        if (res && res.done) return { ok: true, alreadyDone: true };
-        throw e;
-      });
-    }).finally(function () {
-      jobRunning = false;
-    });
+    } else if (!res.done) {
+      throw new Error(res.message || 'Не удалось завершить задачу VK');
+    }
+    return res;
   }
 
   function statusLabel(s) {
@@ -547,7 +510,7 @@
     renderActive(st.active);
     renderHistory(st.history);
     startSection.hidden = !!st.active;
-    startSubmit.disabled = startFormBusy || !!st.active || jobRunning;
+    startSubmit.disabled = startFormBusy || !!st.active || pendingJobs > 0;
   }
 
   function refreshState() {
@@ -557,7 +520,6 @@
   }
 
   function refreshGroups(isAuto) {
-    if (jobRunning) return Promise.resolve({ skipped: true });
     refreshGroupsBtn.disabled = true;
     setLoading(true);
     return postJSON('/api/groups/refresh', {}).then(function (r) {
@@ -612,7 +574,7 @@
 
   startForm.addEventListener('submit', function (ev) {
     ev.preventDefault();
-    if (startFormBusy || jobRunning) return;
+    if (startFormBusy || pendingJobs > 0) return;
 
     var fd = new FormData(startForm);
     var payload = {
@@ -733,7 +695,7 @@
     });
 
     setInterval(function () {
-      if (!document.hidden && !jobRunning) refreshState();
+      if (!document.hidden && pendingJobs === 0) refreshState();
     }, 4000);
     document.addEventListener('visibilitychange', function () {
       if (!document.hidden) refreshState();

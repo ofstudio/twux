@@ -92,7 +92,7 @@ type BridgeCompleteInput struct {
 	Ticket      string
 	LaunchQuery string
 	OK          bool
-	Error       string
+	ErrorCode   int
 	Name        string
 	Groups      []vk.Group
 	Stream      vk.Stream
@@ -109,30 +109,31 @@ type BridgeCompleteResult struct {
 	VideoID     int64
 	VKURL       string
 	Message     string
-	Stream      *vk.Stream // validated RTMP parameters for start (server-side pipeline start)
 }
 
 // VKService handles VK mini-app Bridge integration. The user access token never
 // leaves the client: VK API methods run through VKWebAppCallAPIMethod in VK, while
 // twux verifies launch HMAC signatures and receives only RTMP stream parameters.
 type VKService struct {
-	cfg       config.VK
-	db        store.Store
-	log       *slog.Logger
-	ticketTTL time.Duration
+	broadcasts *BroadcastService
+	cfg        config.VK
+	db         store.Store
+	log        *slog.Logger
+	ticketTTL  time.Duration
 
 	mu   sync.Mutex
 	jobs map[string]*BridgeJob // keyed by ticket
 }
 
 // NewVKService creates a new VKService.
-func NewVKService(cfg config.VK, db store.Store) *VKService {
+func NewVKService(cfg config.VK, db store.Store, broadcasts *BroadcastService) *VKService {
 	return &VKService{
-		cfg:       cfg,
-		db:        db,
-		log:       noplog.Logger(),
-		ticketTTL: 15 * time.Minute,
-		jobs:      make(map[string]*BridgeJob),
+		broadcasts: broadcasts,
+		cfg:        cfg,
+		db:         db,
+		log:        noplog.Logger(),
+		ticketTTL:  15 * time.Minute,
+		jobs:       make(map[string]*BridgeJob),
 	}
 }
 
@@ -272,10 +273,12 @@ func (s *VKService) JobForBridge(userID int64, ticket, launchQuery string) (Brid
 		return BridgeJobSpec{}, ErrVKAccessDenied
 	}
 	if time.Now().After(time.Unix(job.ExpiresAt, 0)) && job.Status != JobDone {
-		job.Status = JobFailed
-		job.Error = "время действия тикета истекло"
 		s.mu.Unlock()
 		return BridgeJobSpec{}, ErrBridgeTicketInvalid
+	}
+	if job.Status == JobFailed {
+		s.mu.Unlock()
+		return BridgeJobSpec{}, ErrStartCancelled
 	}
 	spec := s.buildSpecLocked(job)
 	bid := job.BroadcastID
@@ -299,47 +302,32 @@ func (s *VKService) CompleteBridgeJob(userID int64, in BridgeCompleteInput) (Bri
 	}
 
 	s.mu.Lock()
+	defer s.mu.Unlock()
 	job, ok := s.jobs[in.Ticket]
 	if !ok {
-		s.mu.Unlock()
 		return BridgeCompleteResult{}, ErrBridgeTicketInvalid
 	}
 	if job.UserID != userID {
-		s.mu.Unlock()
 		return BridgeCompleteResult{}, ErrVKAccessDenied
 	}
-	if job.Status != JobDone && time.Now().After(time.Unix(job.ExpiresAt, 0)) {
-		s.mu.Unlock()
+	if job.Status == JobPending && time.Now().After(time.Unix(job.ExpiresAt, 0)) {
 		return BridgeCompleteResult{}, ErrBridgeTicketInvalid
 	}
 
 	if job.Status == JobDone {
-		res := s.doneResultLocked(job)
-		s.mu.Unlock()
-		return res, nil
+		return s.doneResultLocked(job), nil
 	}
 
+	if job.Kind == JobStart {
+		return s.completeStartLocked(job, in)
+	}
 	if !in.OK {
-		msg := cleanText(in.Error, 300)
-		if msg == "" {
-			msg = "VK Bridge вернул ошибку"
-		}
-		job.Error = msg
-		if job.Kind == JobStart {
-			// For start, a retry could create a duplicate VK live — require a fresh start from Twux.
-			job.Status = JobFailed
-		}
-		res := BridgeCompleteResult{
-			BroadcastID: job.BroadcastID,
-			Kind:        job.Kind,
-			Done:        false,
-			Retryable:   job.Status == JobPending,
-			GroupID:     positiveGroupID(job.OwnerID),
-			Message:     msg,
-		}
-		s.mu.Unlock()
-		s.log.Warn("[bridge] job failed on client", "kind", res.Kind, "user_id", job.UserID, "retryable", res.Retryable, "error", msg)
-		return res, nil
+		job.Error = bridgeFailure(in.ErrorCode)
+		s.log.Warn("[bridge] job failed on client", "kind", job.Kind, "user_id", userID, "code", in.ErrorCode)
+		return BridgeCompleteResult{
+			BroadcastID: job.BroadcastID, Kind: job.Kind, Retryable: true,
+			GroupID: positiveGroupID(job.OwnerID), Message: job.Error,
+		}, nil
 	}
 
 	now := time.Now().Unix()
@@ -348,12 +336,10 @@ func (s *VKService) CompleteBridgeJob(userID int64, in BridgeCompleteInput) (Bri
 		groups := normalizeGroups(in.Groups)
 		data, err := json.Marshal(groups)
 		if err != nil {
-			s.mu.Unlock()
 			return BridgeCompleteResult{}, err
 		}
 		account, err := s.db.VKAccountGet(job.UserID)
 		if err != nil {
-			s.mu.Unlock()
 			if errors.Is(err, store.ErrNotFound) {
 				return BridgeCompleteResult{}, ErrVKNotConnected
 			}
@@ -368,74 +354,71 @@ func (s *VKService) CompleteBridgeJob(userID int64, in BridgeCompleteInput) (Bri
 		}
 		account.UpdatedAt = now
 		if err = s.db.VKAccountUpsert(account); err != nil {
-			s.mu.Unlock()
 			return BridgeCompleteResult{}, fmt.Errorf("failed to update vk groups: %w", err)
 		}
 		job.Status = JobDone
 		job.Error = ""
-		s.mu.Unlock()
 		s.log.Info("[bridge] vk admin groups refreshed", "user_id", job.UserID, "vk_user_id", info.VKUserID, "groups", len(groups))
 		return BridgeCompleteResult{Kind: JobRefresh, Done: true}, nil
 
-	case JobStart:
-		b, bErr := s.db.BroadcastGet(job.BroadcastID)
-		if bErr != nil || b.Status != models.BroadcastStarting {
-			job.Status = JobFailed
-			job.Error = "запуск трансляции отменён"
-			res := BridgeCompleteResult{
-				BroadcastID: job.BroadcastID,
-				Kind:        JobStart,
-				Cancelled:   true,
-				GroupID:     positiveGroupID(job.OwnerID),
-				VideoID:     in.Stream.VideoID,
-				Message:     "Запуск трансляции был отменён в Twux.",
-			}
-			s.mu.Unlock()
-			return res, nil
-		}
-		stream, verr := validateBridgeStream(in.Stream, job.OwnerID)
-		if verr != nil {
-			job.Error = verr.Error()
-			s.mu.Unlock()
-			return BridgeCompleteResult{}, verr
-		}
-		job.Status = JobDone
-		job.Error = ""
-		job.VideoID = stream.VideoID
-		job.ResultURL = stream.URL
-		res := BridgeCompleteResult{
-			BroadcastID: job.BroadcastID,
-			Kind:        JobStart,
-			Done:        true,
-			GroupID:     positiveGroupID(job.OwnerID),
-			VideoID:     stream.VideoID,
-			VKURL:       stream.URL,
-			Stream:      &stream,
-		}
-		s.mu.Unlock()
-		s.log.Info("[bridge] vk live created", "user_id", job.UserID, "broadcast_id", job.BroadcastID, "video_id", stream.VideoID, "owner_id", stream.OwnerID)
-		return res, nil
-
 	case JobStop:
+		if err := s.broadcasts.MarkVKClosed(job.BroadcastID); err != nil {
+			return BridgeCompleteResult{}, err
+		}
 		job.Status = JobDone
 		job.Error = ""
-		videoID := in.Stream.VideoID
-		if videoID == 0 {
-			videoID = job.VideoID
-		}
-		res := BridgeCompleteResult{
-			BroadcastID: job.BroadcastID,
-			Kind:        JobStop,
-			Done:        true,
-			GroupID:     positiveGroupID(job.OwnerID),
-			VideoID:     videoID,
-		}
-		s.mu.Unlock()
-		s.log.Info("[bridge] vk stopStreaming confirmed", "user_id", job.UserID, "broadcast_id", job.BroadcastID, "video_id", videoID)
-		return res, nil
+		return s.doneResultLocked(job), nil
 	}
-	s.mu.Unlock()
 	return BridgeCompleteResult{}, errors.New("unsupported bridge job kind")
+}
+
+// Only numeric VK error codes may cross the client boundary. Diagnostic
+// messages can contain access tokens and other request parameters.
+func bridgeFailure(code int) string {
+	if code > 0 && code <= 999999 {
+		return fmt.Sprintf("Ошибка VK Bridge (код %d)", code)
+	}
+	return "VK Bridge вернул ошибку"
+}
+
+// The ticket lock serializes duplicate completions through pipeline startup.
+// Never cache RTMP credentials, only the outcome and public video coordinates.
+func (s *VKService) completeStartLocked(job *BridgeJob, in BridgeCompleteInput) (BridgeCompleteResult, error) {
+	if job.Status == JobPending {
+		if in.Stream.VideoID > 0 {
+			if in.Stream.OwnerID != job.OwnerID || job.OwnerID >= 0 {
+				return BridgeCompleteResult{}, ErrInvalidStream
+			}
+			job.VideoID = in.Stream.VideoID
+		}
+		job.Error = bridgeFailure(in.ErrorCode)
+		if in.OK {
+			stream, err := validateBridgeStream(in.Stream, job.OwnerID)
+			if err != nil {
+				job.Error = err.Error()
+			} else if err := s.broadcasts.StartPreparedStream(context.Background(), job.BroadcastID, stream); err == nil {
+				job.Status = JobDone
+				job.Error = ""
+				job.ResultURL = stream.URL
+				return s.doneResultLocked(job), nil
+			} else if errors.Is(err, ErrBroadcastNotPending) {
+				job.Error = "Запуск трансляции был отменён."
+			} else {
+				s.log.Error("[bridge] failed to start pipeline", "broadcast_id", job.BroadcastID, "error", err)
+				job.Error = "Не удалось запустить рестрим."
+			}
+		}
+		job.Status = JobFailed
+	}
+	// A repeated completion after a DB failure can only save the failure,
+	// never retry a start that was already rejected.
+	if err := s.broadcasts.FailPreparedStream(job.BroadcastID, job.OwnerID, job.VideoID, job.Error); err != nil {
+		return BridgeCompleteResult{}, err
+	}
+	return BridgeCompleteResult{
+		BroadcastID: job.BroadcastID, Kind: JobStart, Message: job.Error,
+		Cancelled: job.VideoID > 0, GroupID: positiveGroupID(job.OwnerID), VideoID: job.VideoID,
+	}, nil
 }
 
 func (s *VKService) verifyBridgeLaunch(userID int64, launchQuery string) (vk.LaunchInfo, error) {

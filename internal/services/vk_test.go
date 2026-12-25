@@ -18,6 +18,7 @@ import (
 
 	"github.com/ofstudio/twux/internal/config"
 	"github.com/ofstudio/twux/internal/models"
+	"github.com/ofstudio/twux/internal/restream"
 	"github.com/ofstudio/twux/internal/store"
 	"github.com/ofstudio/twux/internal/vk"
 )
@@ -34,12 +35,18 @@ func testVKService(t *testing.T) (*VKService, store.Store) {
 	t.Cleanup(func() { _ = db.Close() })
 	st := store.NewSQLiteStore(db)
 
+	bs := NewBroadcastService(config.Restream{}, st)
+	bs.runPipe = func(ctx context.Context, _ restream.Params, _ func(string)) restream.Result {
+		<-ctx.Done()
+		return restream.Result{Reason: restream.ReasonStopped}
+	}
+	t.Cleanup(bs.Shutdown)
 	svc := NewVKService(config.VK{
 		MiniAppID:     testMiniAppID,
 		MiniAppSecret: testMiniAppSecret,
 		Scope:         "video,wall",
 		APIVersion:    "5.131",
-	}, st)
+	}, st, bs)
 	return svc, st
 }
 
@@ -240,19 +247,14 @@ func TestVKBridgeStartAndStopTicketLogic(t *testing.T) {
 	require.Equal(t, "My live", spec.Title)
 	require.True(t, spec.WallPost)
 
-	// Wrong community owner or non-RTMP URL rejected.
+	// Never attach a live from another community.
 	_, err = svc.CompleteBridgeJob(u.ID, BridgeCompleteInput{
 		Ticket: job.Ticket, LaunchQuery: q, OK: true,
 		Stream: vk.Stream{OwnerID: -12345, VideoID: 1, Server: "rtmp://rtmp.example.com/in", Key: "k"},
 	})
 	require.ErrorIs(t, err, ErrInvalidStream)
-	_, err = svc.CompleteBridgeJob(u.ID, BridgeCompleteInput{
-		Ticket: job.Ticket, LaunchQuery: q, OK: true,
-		Stream: vk.Stream{OwnerID: ownerID, VideoID: 1, Server: "http://rtmp.example.com/in", Key: "k"},
-	})
-	require.ErrorIs(t, err, ErrInvalidStream)
 
-	// Valid completion returns RTMP parameters once; duplicate callback has Stream == nil.
+	// A duplicate completion returns the same result without restarting.
 	validIn := BridgeCompleteInput{
 		Ticket: job.Ticket, LaunchQuery: q, OK: true,
 		Stream: vk.Stream{OwnerID: ownerID, VideoID: 456239123, Server: "rtmp://ovsu.okcdn.ru/input/", Key: "secret-key"},
@@ -260,14 +262,13 @@ func TestVKBridgeStartAndStopTicketLogic(t *testing.T) {
 	res, err := svc.CompleteBridgeJob(u.ID, validIn)
 	require.NoError(t, err)
 	require.True(t, res.Done)
-	require.NotNil(t, res.Stream)
-	require.Equal(t, "secret-key", res.Stream.Key)
+	require.Equal(t, b.ID, svc.broadcasts.activeID)
 	require.Equal(t, "https://vkvideo.ru/live-70448593_456239123", res.VKURL)
 
 	res2, err := svc.CompleteBridgeJob(u.ID, validIn)
 	require.NoError(t, err)
 	require.True(t, res2.Done)
-	require.Nil(t, res2.Stream, "duplicate bridge callback must never restart pipeline")
+	require.Equal(t, res, res2)
 
 	// Client error on start marks ticket failed (not silently retried -> no duplicate VK lives).
 	b2Owner := int64(-70448593)
@@ -276,7 +277,7 @@ func TestVKBridgeStartAndStopTicketLogic(t *testing.T) {
 	job2, err := svc.NewTicket(u.ID, JobStart, TicketOptions{BroadcastID: b2.ID, OwnerID: b2Owner})
 	require.NoError(t, err)
 	failRes, err := svc.CompleteBridgeJob(u.ID, BridgeCompleteInput{
-		Ticket: job2.Ticket, LaunchQuery: q, OK: false, Error: "user denied",
+		Ticket: job2.Ticket, LaunchQuery: q, OK: false, ErrorCode: 7,
 	})
 	require.NoError(t, err)
 	require.False(t, failRes.Done)
@@ -285,7 +286,7 @@ func TestVKBridgeStartAndStopTicketLogic(t *testing.T) {
 	// Stop job is retryable on VK error and confirms video_id on success.
 	stopJob, err := svc.NewTicket(u.ID, JobStop, TicketOptions{OwnerID: ownerID, VideoID: 456239123, BroadcastID: b.ID})
 	require.NoError(t, err)
-	retryRes, err := svc.CompleteBridgeJob(u.ID, BridgeCompleteInput{Ticket: stopJob.Ticket, LaunchQuery: q, OK: false, Error: "stop live error"})
+	retryRes, err := svc.CompleteBridgeJob(u.ID, BridgeCompleteInput{Ticket: stopJob.Ticket, LaunchQuery: q, OK: false, ErrorCode: 15})
 	require.NoError(t, err)
 	require.True(t, retryRes.Retryable)
 
@@ -328,4 +329,85 @@ func TestVKBridgeCancelledStartTriggersCleanup(t *testing.T) {
 	require.True(t, res.Cancelled)
 	require.Equal(t, int64(70448593), res.GroupID)
 	require.Equal(t, int64(777), res.VideoID)
+}
+
+type rejectLiveStore struct {
+	store.Store
+	attempts int
+}
+
+func (s *rejectLiveStore) BroadcastUpdate(b *models.Broadcast) error {
+	if b.Status == models.BroadcastLive {
+		s.attempts++
+		return fmt.Errorf("cannot save live")
+	}
+	return s.Store.BroadcastUpdate(b)
+}
+
+func TestBridgeFailedStartCanBeClosed(t *testing.T) {
+	for _, tc := range []struct {
+		name                                 string
+		clientFailed, invalidRTMP, cancelled bool
+	}{
+		{name: "pipeline write rejected"},
+		{name: "invalid rtmp", invalidRTMP: true},
+		{name: "client reported incomplete response", clientFailed: true},
+		{name: "cancelled during creation", cancelled: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc, st := testVKService(t)
+			db := &rejectLiveStore{Store: st}
+			bs := svc.broadcasts
+			bs.db = db
+			u := newTestVKUser(t, svc, st, 10001)
+			stream := bridgeTestStream()
+			b, err := bs.Prepare(t.Context(), StartParams{Channel: "channel", Title: "Test", OwnerID: stream.OwnerID})
+			require.NoError(t, err)
+			opts := TicketOptions{BroadcastID: b.ID, OwnerID: stream.OwnerID}
+			job, err := svc.NewTicket(u.ID, JobStart, opts)
+			require.NoError(t, err)
+			if tc.cancelled {
+				_, err = bs.Stop(t.Context(), b.ID)
+				require.NoError(t, err)
+			}
+			if tc.invalidRTMP {
+				stream.Server = "https://example.com"
+			}
+			if tc.clientFailed {
+				stream.Key, stream.Server = "", ""
+			}
+			q := signedLaunchQuery(t, 10001, "")
+			input := BridgeCompleteInput{Ticket: job.Ticket, LaunchQuery: q, OK: !tc.clientFailed, Stream: stream}
+			result, err := svc.CompleteBridgeJob(u.ID, input)
+			require.NoError(t, err)
+			require.False(t, result.Done)
+			require.True(t, result.Cancelled)
+			require.Equal(t, stream.VideoID, result.VideoID)
+			replay, err := svc.CompleteBridgeJob(u.ID, input)
+			require.NoError(t, err)
+			require.Equal(t, result, replay)
+			if !tc.cancelled && !tc.clientFailed && !tc.invalidRTMP {
+				require.Equal(t, 1, db.attempts)
+			}
+			_, err = svc.JobForBridge(u.ID, job.Ticket, q)
+			require.ErrorIs(t, err, ErrStartCancelled)
+			got, err := st.BroadcastGet(b.ID)
+			require.NoError(t, err)
+			require.False(t, got.IsActive())
+			require.Equal(t, &stream.VideoID, got.VKVideoID)
+			require.Empty(t, got.RTMPServer)
+			require.False(t, got.VKClosed)
+
+			opts.VideoID = stream.VideoID
+			stop, err := svc.NewTicket(u.ID, JobStop, opts)
+			require.NoError(t, err)
+			_, err = svc.CompleteBridgeJob(u.ID, BridgeCompleteInput{Ticket: stop.Ticket, LaunchQuery: q, OK: true})
+			require.NoError(t, err)
+			_, err = svc.CompleteBridgeJob(u.ID, input)
+			require.NoError(t, err)
+			got, err = st.BroadcastGet(b.ID)
+			require.NoError(t, err)
+			require.True(t, got.VKClosed)
+		})
+	}
 }

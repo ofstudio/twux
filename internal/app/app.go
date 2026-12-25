@@ -47,11 +47,12 @@ func (a *App) Init(_ context.Context) error {
 
 	// Initialize services
 	auth := services.NewAuthService(a.cfg.Auth, a.Store).WithLogger(a.log)
-	vkService := services.NewVKService(a.cfg.VK, a.Store).WithLogger(a.log)
 
 	// Initialize broadcast service and clean up interrupted broadcasts
 	a.Services = services.NewBroadcastService(a.cfg.Restream, a.Store).WithLogger(a.log)
 	a.Services.Recover(context.Background())
+
+	vkService := services.NewVKService(a.cfg.VK, a.Store, a.Services).WithLogger(a.log)
 
 	// Initialize the web server
 	a.Server = web.NewServer(a.cfg.HTTP, auth, vkService, a.Services).WithLogger(a.log)

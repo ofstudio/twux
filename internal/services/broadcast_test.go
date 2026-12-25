@@ -174,7 +174,7 @@ func TestBroadcastPendingCancelAndExpiry(t *testing.T) {
 	// Cancel pending before Bridge creates VK live.
 	stopped, err := bs.Stop(ctx, b.ID)
 	require.NoError(t, err)
-	require.True(t, stopped.VKClosed, "no VK live exists yet")
+	require.False(t, stopped.VKClosed, "Bridge may still be creating a live")
 	require.ErrorIs(t, bs.StartPreparedStream(ctx, b.ID, bridgeTestStream()), ErrBroadcastNotPending, "cancelled broadcast cannot start")
 
 	// Stale pending start expires automatically.
