@@ -33,7 +33,6 @@
   var startSubmit = document.getElementById('start-submit');
   var groupSelect = document.getElementById('group-select');
   var refreshGroupsBtn = document.getElementById('refresh-groups-btn');
-  var groupsHint = document.getElementById('groups-hint');
   var historyList = document.getElementById('history-list');
   var historyEmpty = document.getElementById('history-empty');
   var userChip = document.getElementById('vk-user-chip');
@@ -332,7 +331,6 @@
       groupSelect.value = String(defaultGroupID);
     }
     groupsInitialized = true;
-    groupsHint.hidden = groups.length > 0;
   }
 
   function renderActive(b) {
