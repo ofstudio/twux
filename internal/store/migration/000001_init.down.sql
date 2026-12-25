@@ -1,0 +1,4 @@
+DROP TABLE IF EXISTS broadcasts;
+DROP TABLE IF EXISTS vk_accounts;
+DROP TABLE IF EXISTS sessions;
+DROP TABLE IF EXISTS users;
