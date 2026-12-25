@@ -68,6 +68,20 @@
         </section>
     </main>
 </div>
+<div id="link-modal" class="modal-backdrop" hidden>
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="link-modal-title">
+        <div class="modal-head">
+            <h3 id="link-modal-title">Ссылка на трансляцию</h3>
+            <button type="button" id="link-modal-close" class="modal-close" aria-label="Закрыть">×</button>
+        </div>
+        <p id="link-modal-url" class="link-url"></p>
+        <p id="link-modal-hint" class="muted" hidden></p>
+        <div class="modal-actions">
+            <button type="button" id="link-modal-copy" class="modal-copy">📋 Скопировать</button>
+            <button type="button" id="link-modal-go" class="primary modal-go">Перейти</button>
+        </div>
+    </div>
+</div>
 <script src="/static/vk-bridge.js"></script>
 <script src="/static/app.js"></script>
 {{ end }}

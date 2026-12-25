@@ -217,6 +217,52 @@
         .history-item:first-child { border-top: none; padding-top: 4px; }
         .history-actions { margin-top: 8px; }
         .err-text { color: #ff8080; font-size: 12px; margin-top: 4px; }
+        .modal-backdrop {
+            position: fixed;
+            inset: 0;
+            background: rgba(0, 0, 0, 0.6);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            padding: 16px;
+            z-index: 100;
+        }
+        .modal {
+            background: var(--panel);
+            border: 1px solid var(--border);
+            border-radius: 12px;
+            padding: 16px;
+            width: 100%;
+            max-width: 480px;
+        }
+        .modal-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+        .modal-head h3 { margin: 0; font-size: 16px; }
+        .modal-close {
+            width: 36px;
+            min-width: 36px;
+            min-height: 36px;
+            height: 36px;
+            padding: 0;
+            font-size: 24px;
+            line-height: 1;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+        }
+        .link-url {
+            margin: 12px 0 4px;
+            padding: 10px 12px;
+            background: var(--input-bg);
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            font-size: 15px;
+            line-height: 1.4;
+            word-break: break-all;
+            -webkit-user-select: text;
+            user-select: text;
+        }
+        .modal-actions { display: flex; gap: 8px; margin-top: 14px; }
+        .modal-actions button { flex: 1; min-height: 44px; }
         [hidden] { display: none !important; }
     </style>
 </head>

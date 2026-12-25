@@ -305,11 +305,108 @@
     if (!b.vk_url) return el('span', null, b.title);
     var a = el('a', null, b.title);
     a.href = b.vk_url;
-    a.target = '_blank';
-    a.rel = 'noopener noreferrer';
-    a.setAttribute('data-vk-link', '1');
+    a.addEventListener('click', function (ev) {
+      ev.preventDefault();
+      openLinkModal(b.vk_url);
+    });
     return a;
   }
+
+  var linkModal = document.getElementById('link-modal');
+  var linkModalUrl = document.getElementById('link-modal-url');
+  var linkModalHint = document.getElementById('link-modal-hint');
+  var linkModalClose = document.getElementById('link-modal-close');
+  var linkModalCopy = document.getElementById('link-modal-copy');
+  var linkModalGo = document.getElementById('link-modal-go');
+  var currentLinkURL = '';
+  var copyResetTimer = null;
+
+  function closeLinkModal() {
+    linkModal.hidden = true;
+    if (copyResetTimer) {
+      clearTimeout(copyResetTimer);
+      copyResetTimer = null;
+    }
+  }
+
+  function openLinkModal(url) {
+    currentLinkURL = url;
+    linkModalUrl.textContent = url;
+    linkModalHint.textContent = '';
+    linkModalHint.hidden = true;
+    linkModalCopy.textContent = '📋 Скопировать';
+    linkModal.hidden = false;
+  }
+
+  function fallbackCopyText(text) {
+    return new Promise(function (resolve, reject) {
+      var ta = document.createElement('textarea');
+      ta.value = text;
+      ta.setAttribute('readonly', '');
+      ta.style.position = 'fixed';
+      ta.style.top = '0';
+      ta.style.left = '0';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.focus();
+      ta.select();
+      ta.setSelectionRange(0, ta.value.length);
+      var ok = false;
+      try {
+        ok = document.execCommand('copy');
+      } catch (_) {
+        ok = false;
+      }
+      document.body.removeChild(ta);
+      if (ok) resolve();
+      else reject(new Error('copy failed'));
+    });
+  }
+
+  function copyLink(text) {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      return navigator.clipboard.writeText(text).catch(function () {
+        return fallbackCopyText(text);
+      });
+    }
+    return fallbackCopyText(text);
+  }
+
+  linkModalCopy.addEventListener('click', function () {
+    if (!currentLinkURL) return;
+    copyLink(currentLinkURL).then(function () {
+      linkModalHint.hidden = true;
+      linkModalCopy.textContent = 'Скопировано ✓';
+      if (copyResetTimer) clearTimeout(copyResetTimer);
+      copyResetTimer = setTimeout(function () {
+        linkModalCopy.textContent = '📋 Скопировать';
+        copyResetTimer = null;
+      }, 2000);
+    }).catch(function () {
+      linkModalHint.textContent = 'Автоматическое копирование недоступно — выделите ссылку выше и скопируйте вручную.';
+      linkModalHint.hidden = false;
+    });
+  });
+
+  linkModalGo.addEventListener('click', function () {
+    if (!currentLinkURL) return;
+    var url = currentLinkURL;
+    if (bridge) {
+      bridge.send('VKWebAppOpenLink', { link: url }).catch(function () {
+        window.open(url, '_blank', 'noopener,noreferrer');
+      });
+    } else {
+      window.open(url, '_blank', 'noopener,noreferrer');
+    }
+  });
+
+  linkModalClose.addEventListener('click', closeLinkModal);
+  linkModal.addEventListener('click', function (ev) {
+    if (ev.target === linkModal) closeLinkModal();
+  });
+  document.addEventListener('keydown', function (ev) {
+    if (ev.key === 'Escape' && !linkModal.hidden) closeLinkModal();
+  });
 
   function renderGroups(groups, defaultGroupID) {
     var prev = groupSelect.value;
@@ -516,16 +613,6 @@
   });
 
   refreshGroupsBtn.addEventListener('click', function () { refreshGroups(false); });
-
-  document.addEventListener('click', function (ev) {
-    var a = ev.target && ev.target.closest ? ev.target.closest('a[data-vk-link]') : null;
-    if (!a || !bridge) return;
-    ev.preventDefault();
-    var url = a.href;
-    bridge.send('VKWebAppOpenLink', { link: url }).catch(function () {
-      window.open(url, '_blank', 'noopener,noreferrer');
-    });
-  });
 
   function applyBridgeTheme(cfg) {
     if (!cfg) return;
