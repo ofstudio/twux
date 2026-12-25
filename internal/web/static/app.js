@@ -29,6 +29,7 @@
   var noticeEl = document.getElementById('notice');
   var activeSection = document.getElementById('active-section');
   var activeContent = document.getElementById('active-content');
+  var startSection = document.getElementById('start-section');
   var startForm = document.getElementById('start-form');
   var startSubmit = document.getElementById('start-submit');
   var groupSelect = document.getElementById('group-select');
@@ -416,6 +417,7 @@
     renderGroups(st.groups || [], st.selected_group_id);
     renderActive(st.active);
     renderHistory(st.history);
+    startSection.hidden = !!st.active;
     startSubmit.disabled = startFormBusy || !!st.active || jobRunning;
   }
 
