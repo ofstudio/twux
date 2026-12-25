@@ -363,13 +363,52 @@
     });
   }
 
-  function copyLink(text) {
+  function bridgeCopyText(text) {
+    return new Promise(function (resolve, reject) {
+      var timer = setTimeout(function () {
+        reject(new Error('VKWebAppCopyText timeout'));
+      }, 1500);
+      bridge.send('VKWebAppCopyText', { text: text }).then(function (res) {
+        clearTimeout(timer);
+        if (res && res.result === true) resolve();
+        else reject(new Error('VKWebAppCopyText failed'));
+      }, function (err) {
+        clearTimeout(timer);
+        reject(err);
+      });
+    });
+  }
+
+  function webCopyText(text) {
     if (navigator.clipboard && navigator.clipboard.writeText) {
       return navigator.clipboard.writeText(text).catch(function () {
         return fallbackCopyText(text);
       });
     }
     return fallbackCopyText(text);
+  }
+
+  function copyLink(text) {
+    if (bridge && bridge.supports) {
+      try {
+        if (bridge.supports('VKWebAppCopyText')) {
+          return bridgeCopyText(text).catch(function () {
+            return webCopyText(text);
+          });
+        }
+      } catch (_) {}
+    }
+    return webCopyText(text);
+  }
+
+  function openExternalLink(url) {
+    var link = document.createElement('a');
+    link.href = url;
+    link.setAttribute('target', '_blank');
+    link.setAttribute('rel', 'noopener noreferrer');
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
   }
 
   linkModalCopy.addEventListener('click', function () {
@@ -390,14 +429,7 @@
 
   linkModalGo.addEventListener('click', function () {
     if (!currentLinkURL) return;
-    var url = currentLinkURL;
-    if (bridge) {
-      bridge.send('VKWebAppOpenLink', { link: url }).catch(function () {
-        window.open(url, '_blank', 'noopener,noreferrer');
-      });
-    } else {
-      window.open(url, '_blank', 'noopener,noreferrer');
-    }
+    openExternalLink(currentLinkURL);
   });
 
   linkModalClose.addEventListener('click', closeLinkModal);
