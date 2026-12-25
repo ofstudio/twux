@@ -26,7 +26,7 @@ func (s *Server) healthz(w http.ResponseWriter, _ *http.Request) {
 
 // dashboard renders the app for an allowed VK launch or a neutral stub otherwise.
 func (s *Server) dashboard(w http.ResponseWriter, r *http.Request) {
-	info, err := s.vk.VerifyLaunch(r.URL.RawQuery)
+	info, err := s.vk.VerifyLoginLaunch(r.URL.RawQuery)
 	if err != nil || !s.auth.IsAllowedVKUser(info.VKUserID) {
 		s.render(w, r, "stub.body", "", struct{}{})
 		return

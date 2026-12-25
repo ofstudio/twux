@@ -17,7 +17,8 @@ var ErrInvalidLaunch = errors.New("invalid vk launch params")
 
 // LaunchInfo holds the trusted fields extracted from signed VK launch params.
 type LaunchInfo struct {
-	VKUserID int64
+	VKUserID  int64
+	Timestamp int64 // signed vk_ts in Unix seconds, zero when absent
 }
 
 // VerifyLaunch checks the HMAC-SHA256 sign of VK mini-app launch params and
@@ -75,7 +76,14 @@ func VerifyLaunch(rawQuery, secret string, appID int64) (LaunchInfo, error) {
 		return LaunchInfo{}, ErrInvalidLaunch
 	}
 
-	return LaunchInfo{VKUserID: vkUserID}, nil
+	var ts int64
+	if values.Has("vk_ts") {
+		ts, err = strconv.ParseInt(values.Get("vk_ts"), 10, 64)
+		if err != nil {
+			return LaunchInfo{}, ErrInvalidLaunch
+		}
+	}
+	return LaunchInfo{VKUserID: vkUserID, Timestamp: ts}, nil
 }
 
 func hmacBase64URL(secret, data string) string {

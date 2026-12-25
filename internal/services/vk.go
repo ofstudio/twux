@@ -151,9 +151,15 @@ func (s *VKService) Scope() string { return s.cfg.Scope }
 // APIVersion returns configured VK API version used for Bridge API calls.
 func (s *VKService) APIVersion() string { return s.cfg.APIVersion }
 
-// VerifyLaunch checks the VK launch params signature and app_id.
-func (s *VKService) VerifyLaunch(rawQuery string) (vk.LaunchInfo, error) {
-	return vk.VerifyLaunch(rawQuery, s.cfg.MiniAppSecret, s.cfg.MiniAppID)
+// VerifyLoginLaunch limits reuse of a signed URL for new sessions. Bridge
+// calls from an open page verify the signature against the existing session.
+func (s *VKService) VerifyLoginLaunch(rawQuery string) (vk.LaunchInfo, error) {
+	info, err := vk.VerifyLaunch(rawQuery, s.cfg.MiniAppSecret, s.cfg.MiniAppID)
+	now := time.Now()
+	if err != nil || info.Timestamp < now.Add(-5*time.Minute).Unix() || info.Timestamp > now.Add(time.Minute).Unix() {
+		return vk.LaunchInfo{}, vk.ErrInvalidLaunch
+	}
+	return info, nil
 }
 
 // EnsureAccount creates or aligns the VK account row for an authenticated user.

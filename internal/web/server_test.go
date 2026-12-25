@@ -156,6 +156,15 @@ func TestVKLaunchAuthAndNeutralStub(t *testing.T) {
 		require.Equal(t, "no-store", resp.Header.Get("Cache-Control"))
 	})
 
+	t.Run("login requires a fresh signed timestamp", func(t *testing.T) {
+		for _, ts := range []string{"", "bad", "1", strconv.FormatInt(time.Now().Add(time.Hour).Unix(), 10)} {
+			q := signedQueryAt(webTestAppID, webTestSecret, webTestAllowedID, "", ts)
+			resp, err := client.Get(env.ts.URL + "/?" + q)
+			require.NoError(t, err)
+			require.Contains(t, readBody(t, resp), `id="stub"`)
+		}
+	})
+
 	t.Run("second allowed user gets app", func(t *testing.T) {
 		ps := openAppPage(t, env.ts.URL, webTestAllowedID2)
 		require.Contains(t, ps.html, `id="app"`)
@@ -270,7 +279,7 @@ func TestInPlaceBridgeFlowOverHTTP(t *testing.T) {
 	refreshTicket := body["ticket"].(string)
 
 	r, spec, _ := doAPI(t, "POST", env.ts.URL+"/api/vk/bridge/job", ps.token, ps.csrf, "application/json", map[string]any{
-		"ticket": refreshTicket, "launch_query": ps.launchQuery,
+		"ticket": refreshTicket, "launch_query": signedQueryAt(webTestAppID, webTestSecret, webTestAllowedID, "", "1"),
 	})
 	require.Equal(t, http.StatusOK, r.StatusCode)
 	require.Equal(t, "refresh", spec["kind"])
@@ -425,10 +434,16 @@ func TestToBroadcastJSONLiveURL(t *testing.T) {
 }
 
 func signedBridgeQuery(appID int64, secret string, vkUserID int64, startParam string) string {
+	return signedQueryAt(appID, secret, vkUserID, startParam, strconv.FormatInt(time.Now().Unix(), 10))
+}
+
+func signedQueryAt(appID int64, secret string, vkUserID int64, startParam, ts string) string {
 	p := url.Values{
 		"vk_app_id":  {strconv.FormatInt(appID, 10)},
 		"vk_user_id": {strconv.FormatInt(vkUserID, 10)},
-		"vk_ts":      {strconv.FormatInt(time.Now().Unix(), 10)},
+	}
+	if ts != "" {
+		p.Set("vk_ts", ts)
 	}
 	if startParam != "" {
 		p.Set("vk_start_param", startParam)
