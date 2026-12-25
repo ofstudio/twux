@@ -10,7 +10,7 @@ It records user-visible behavior changes only: bug fixes, new or changed functio
 and rarely internal changes with visible effect. Internal refactoring, docs and tooling
 are not listed.
 
-## [0.0.1] - 2026-12-24
+## [0.0.1] - 2026-12-25
 
 ### Added
 
